@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#050506">
+  <title>Dissolve · défis techniques</title>
+  <meta name="description" content="Comment la page d'accueil de Codevember se dissout : la page peinte dans un canvas (HTML-in-Canvas), la forme des gouttes, la ligne de contact, l'écoulement, l'encre qui part et qui revient, la lumière de l'eau.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,400;1,9..144,300&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <link rel="stylesheet" href="../home/explainer.css">
+</head>
+<body>
+  <nav class="top"><div class="in">
+    <a href="../">Codevember</a><span class="day">Day 30</span><span class="crumb">Dissolve · défis techniques</span>
+    <span class="sp"></span><a class="open" href="../#d30">Ouvrir la page</a>
+  </div></nav>
+
+  <main>
+    <header class="hero">
+      <div class="kicker">Day 30 · Dissolve · cette page, sous l'eau</div>
+      <h1>Comment une page web se dissout sous l'eau, puis se reforme</h1>
+      <p class="lede">Le dernier jour n'a pas de scène. On appuie sur sa carte, sur la page d'accueil, puis on verse de l'eau sur la page elle-même. Les gouttes grossissent le texte qu'elles recouvrent ; l'encre des lettres et la couleur des vignettes passent dans l'eau. Quand l'eau sèche, l'encre revient à sa place. Pendant tout ce temps, la page reste une page : on peut la faire défiler, survoler ses cartes, et un lecteur d'écran la lit comme avant. Il faut pour cela deux choses : faire passer la page dans un canvas sans que cela se voie, puis simuler de l'eau assez vite pour la peindre à chaque image.</p>
+    </header>
+
+    <figure class="cover">
+      <img src="docs/capture.jpg" alt="Une goutte sur le haut de la page d'accueil : les lignes du paragraphe tordues en filets et défaites en fumée, la fin du titre dissoute" width="1600" height="1000">
+      <figcaption>Une goutte posée sur le haut de la page d'accueil. Sous l'eau, les lignes du paragraphe se décollent, se tordent en filets et se défont en fumée ; la fin du mot « Codevember » est déjà dissoute. La fenêtre de la pièce se reflète dans la pente de l'eau.</figcaption>
+    </figure>
+
+    <nav class="toc" aria-label="Sommaire"><h2>Sommaire</h2><ol></ol></nav>
+
+    <article>
+      <section id="canvas">
+        <h2><span class="n">01</span>La page passe dans un canvas sans que cela se voie</h2>
+        <span class="src">dissolve.js · swapIn(), frame() ; sim.wgsl.js · RENDER</span>
+        <p>Pour déformer une page, il faut d'abord en avoir une image. Une capture d'écran ne suffit pas : elle se fige, alors que la page doit continuer de vivre sous l'eau (une carte survolée montre sa scène, le défilement avance). HTML-in-Canvas donne cette image vivante. Un élément placé dans un <code>&lt;canvas content="drawable"&gt;</code> reste mis en page par le navigateur, qui gère toujours le survol, les clics et l'accessibilité, mais il n'est plus peint à l'écran. C'est au script de le peindre, à chaque événement <code>paint</code> du canvas.</p>
+        <p>Au premier appui sur la carte du jour 30, le contenu de la page (le bloc <code>.wrap</code>) est déplacé dans un bloc qui défile, lui-même dans un canvas fixé sur toute la fenêtre. Le défilement de la page est reporté sur ce bloc, dans la même tâche. À chaque changement, la page est copiée dans une texture WebGPU par <code>queue.drawElementImageToTexture()</code>, à la résolution de l'écran.</p>
+        <p>La bascule ne doit pas se voir. Le rendu a donc un chemin de repos : là où il n'y a ni eau, ni encre déplacée, ni papier mouillé, le pixel de l'écran est le pixel de la texture, lu sans filtrage (<code>textureLoad</code>). Les tests comparent une capture de la page ordinaire et une capture de la page dans le canvas, au même défilement. Le texte, les filets et les pastilles sont identiques au pixel près, en densité 1 comme en densité 2. Les seules différences sont sur les vignettes JPEG, que le navigateur réduit avec un filtre un peu différent quand il peint pour le canvas : 1,7 niveau sur 255 en moyenne, sur les bords des traits.</p>
+        <p>Quand tout a séché, le contenu revient dans la page ordinaire, au même défilement. La sortie passe par le même chemin de repos, elle ne se voit pas non plus.</p>
+        <div class="note trap"><b>Un élément dessiné n'est pas forcément cliquable</b><p>Avec un contexte WebGPU, le navigateur ne sait pas où l'élément a été dessiné. Sans un appel à <code>canvas.updateElementGeometry(element)</code> à chaque image, la page ne reçoit plus ni la molette ni le survol.</p></div>
+      </section>
+
+      <section id="forme">
+        <h2><span class="n">02</span>Une goutte prend la forme qui minimise sa surface</h2>
+        <span class="src">sim.wgsl.js · phiRed(), phiBlack(), sums(), height()</span>
+        <p>Une petite goutte d'eau posée sur du papier glacé est un dôme. La tension de surface tire sur l'eau comme une membrane, et la pression à l'intérieur est la même partout. Une flaque plus large s'aplatit au milieu : son poids l'emporte sur la tension de surface au-delà d'une distance appelée longueur capillaire (2,7 mm pour l'eau).</p>
+        <p>On décrit l'eau par sa hauteur \(h\) sur une grille collée à la page, d'une cellule pour 2 px (3 px sur téléphone). L'endroit couvert d'eau s'appelle l'empreinte de la goutte ; son bord est la ligne de contact. Pour une goutte plate, l'équilibre de Young-Laplace dit que la courbure de la surface vaut la pression. On écrit la hauteur comme une pression \(P\) multipliée par une forme \(\varphi\) qui ne dépend que de l'empreinte :</p>
+        <div class="eq">\[ h = P\,\varphi, \qquad \nabla^2 \varphi - \frac{\varphi}{\ell^2} = -1 \ \text{dans l'empreinte}, \qquad \varphi = 0 \ \text{sur la ligne de contact} \]</div>
+        <p>\(\ell\) est la longueur capillaire de la page, 30 cellules (60 px). Une goutte plus étroite que \(\ell\) est un dôme ; une flaque plus large a un fond plat et des bords arrondis. \(\varphi\) est obtenue par relaxation (méthode de Gauss-Seidel rouge-noir surrelaxée, 22 passes à \(\omega = 1{,}7\) puis 3 passes à \(\omega = 1\), à chaque image, en repartant de la forme précédente). Les trois dernières passes sans surrelaxation effacent un damier d'une cellule que la surrelaxation laisse dans la surface, et que les reflets rendaient visible.</p>
+        <p>La pression ne se choisit pas : elle vient du volume. Chaque goutte reçoit une étiquette, le plus petit numéro de cellule de son empreinte, propagé de voisine en voisine. On somme le volume et \(\varphi\) par étiquette, puis \(P = V / \sum \varphi\). Deux gouttes qui se touchent prennent la même étiquette en quelques images : elles mettent leur volume en commun et la plus petite se vide dans la plus grande, comme deux bulles de savon reliées.</p>
+        <div class="note trap"><b>Une goutte qui vient de grandir doit garder son étiquette</b><p>Une cellule qui vient d'être mouillée prend l'étiquette d'une voisine. Si elle prenait son propre numéro, elle formerait pendant quelques images une goutte à part, avec sa propre pression, et la surface se couvrirait de marches que les reflets montrent tout de suite.</p></div>
+      </section>
+
+      <section id="contact">
+        <h2><span class="n">03</span>La ligne de contact reste accrochée, puis cède</h2>
+        <span class="src">sim.wgsl.js · contact(), pour()</span>
+        <p>Une goutte qu'on remplit grossit sans s'étaler, puis son bord avance d'un coup. Une goutte qui sèche garde d'abord la même empreinte et s'aplatit ; son bord ne recule que lorsqu'elle est devenue très plate. Le bord est retenu par les aspérités du papier : il n'avance que si l'angle de l'eau dépasse un angle d'avancée, et ne recule que si l'angle tombe sous un angle de reculée.</p>
+        <p>À chaque image, une cellule sèche voisine de l'eau est mouillée si la hauteur de l'eau voisine (la pente au bord, en cellule par cellule) dépasse \(\tan\theta_a = 0{,}95\), avec un seuil légèrement bruité et les voisines diagonales comptées à 0,82 pour que les gouttes poussent rondes et non en losange. Une cellule du bord sèche si sa hauteur tombe sous \(\tan\theta_r = 0{,}22\). Entre les deux, la ligne de contact ne bouge pas.</p>
+        <p>L'eau s'évapore davantage au bord, là où elle est la plus mince et où la vapeur s'échappe le plus facilement :</p>
+        <div class="eq">\[ E = e_0 \left( 1 + \frac{2{,}5}{1 + 0{,}6\,\varphi} \right) \]</div>
+        <p>avec \(e_0 = 0{,}1\) cellule par seconde tant qu'on joue avec l'eau. Après 2,5 s sans contact, la page sèche d'elle-même : \(e_0\) augmente et le papier boit l'eau en plus (un terme proportionnel à la hauteur, 0,45 par seconde). Les flaques s'amincissent en quelques secondes, à empreinte fixe, puis leur bord recule.</p>
+        <p>Le bec verseur, sous le doigt, mouille un disque de 4,5 cellules de rayon et y ajoute de l'eau, d'autant plus vite qu'on tient longtemps. Il ajoute aussi un terme à la forme : une pression locale, une gaussienne de 7 cellules centrée sur le doigt, dans l'équation de \(\varphi\). L'eau se rassemble sous le doigt ; derrière lui, elle s'amincit, passe sous l'angle de reculée et sèche. La goutte suit le doigt. Sans ce terme, la pression égale dans toute la goutte vide aussitôt le filet tracé par le doigt dans la flaque d'où il part.</p>
+      </section>
+
+      <section id="ecoulement">
+        <h2><span class="n">04</span>L'eau coule de là où elle arrive vers là où elle part</h2>
+        <span class="src">sim.wgsl.js · psiRed(), psiBlack(), velocity()</span>
+        <p>La forme ne dit pas comment l'eau bouge à l'intérieur. Quand on verse, l'eau part du bec vers les bords. Quand la goutte sèche, l'eau qui s'évapore au bord est remplacée par de l'eau venue du centre : c'est ce courant qui porte les grains de café au bord et dessine l'anneau de la tache.</p>
+        <p>Les deux écoulements viennent de la conservation du volume. Ce qui entre (le bec, \(S\)) moins ce qui part (l'évaporation, \(E\)) moins ce qui change la hauteur doit s'écouler. On cherche un débit sans tourbillon, dérivé d'un potentiel \(\psi\) :</p>
+        <div class="eq">\[ h\,\mathbf u = -\nabla\psi, \qquad \nabla^2 \psi = \frac{\partial h}{\partial t} - (S - E), \qquad \nabla\psi\cdot\mathbf n = 0 \ \text{sur la ligne de contact} \]</div>
+        <p>\(\mathbf u\) est la vitesse moyenne de l'eau dans l'épaisseur, en cellules par seconde. La condition au bord dit que l'eau ne traverse pas la ligne de contact. On résout comme pour \(\varphi\), 16 passes par image. On y ajoute de lents remous (le rotationnel d'un bruit qui dérive, nul là où l'eau est mince), qui tiennent lieu des courants que la différence de température crée dans une goutte qui s'évapore.</p>
+      </section>
+
+      <section id="encre">
+        <h2><span class="n">05</span>Les lettres se décollent, puis se dissolvent, et se souviennent d'où elles viennent</h2>
+        <span class="src">sim.wgsl.js · ink(), velocity()</span>
+        <p>Une goutte posée sur une page fraîchement imprimée fait trois choses à l'encre, dans cet ordre. Les lettres se décollent du papier et glissent avec l'eau : elles se tordent et s'étirent en filets. Puis elles se défont en un nuage qui tourbillonne. Le fond de la page étant presque noir, c'est la lumière des lettres et des images qui se dissout : les lettres donnent une fumée claire, les vignettes des marbrures de couleur.</p>
+        <p>On sépare donc l'encre en deux couches. L'encre encore imprimée est décrite par une carte : pour chaque cellule, l'endroit de la page d'où vient l'encre qu'on y voit, et la part de cette encre déjà dissoute. Au repos, la carte est l'identité et la part dissoute est nulle. Sous l'eau, la carte est transportée par l'écoulement : la cellule montre de l'encre venue de plus en plus loin, et les lettres glissent. Elles glissent d'abord au tiers de la vitesse de l'eau, puis à pleine vitesse à mesure qu'elles se dissolvent :</p>
+        <div class="eq">\[ rac{\partial \mathbf m}{\partial t} + \lambda\,\mathbf u\cdot
+abla\mathbf m = 0, \qquad \lambda = 0{,}35 + 0{,}65\,\mathrm{smoothstep}(0;\,0{,}3;\,d) \]</div>
+        <p>\(\mathbf m\) est l'origine de l'encre, \(d\) la part dissoute. \(d\) augmente de 0,5 par seconde là où l'eau est épaisse, jusqu'à 97 %. Ce qui se dissout est lu dans la page à l'origine \(\mathbf m\), réduit à la taille d'une cellule, et passe dans la deuxième couche, l'encre dissoute, qui est un nuage transporté par l'eau (advection semi-lagrangienne, avec une interpolation de Catmull-Rom bornée par les voisines, pour que les filets restent fins).</p>
+        <p>L'écoulement qui emporte l'encre a deux parts. La première vient du bec et de l'évaporation (section 04), réduite à 60 % pour que l'encre ne soit pas brassée d'un bout à l'autre de la flaque. La seconde est faite de remous : le rotationnel de deux bruits qui dérivent, l'un de 20 cellules environ, l'autre de 8, à 6 cellules par seconde, nul là où l'eau est mince. Ils tiennent lieu des courants que la différence de température crée dans une goutte qui s'évapore.</p>
+        <div class="note trap"><b>De la lumière dissoute devient du gris</b><p>Une lettre claire dissoute et mélangée dans toute une flaque donne un gris uniforme : la quantité de lumière se conserve, elle est seulement étalée. Avec un brassage fort, une flaque posée sur un paragraphe devient une plaque grise sans structure. L'encre dissoute est donc moins brassée que l'eau, et elle est affichée à 55 % de sa quantité ; la quantité entière reste en mémoire pour le retour.</p></div>
+        <p>Pour que la page se reforme, l'encre dissoute transporte aussi la position d'où elle vient, pondérée par sa quantité. Quand l'eau est partie, chaque nuage se déplace vers la moyenne de ses origines, à une vitesse qui diminue en approchant (1,8 fois la distance par seconde, au plus 30 cellules par seconde), et il rentre dans le papier quand il est arrivé. Dans le même temps, la carte revient à l'identité et la part dissoute redescend à zéro : les lettres reprennent leur place et réapparaissent là où leur encre revient.</p>
+        <div class="eq">\[ \mathbf o = rac{\sum_i a_i\,\mathbf x_i}{\sum_i a_i}, \qquad \mathbf u_{	ext{retour}} = rac{\mathbf o - \mathbf x}{|\mathbf o - \mathbf x|}\,\min(1{,}8\,|\mathbf o - \mathbf x|,\ 30) \]</div>
+        <p>\(a_i\) est la quantité d'encre partie de la cellule \(\mathbf x_i\) ; la moyenne est tenue à jour par la même advection que l'encre.</p>
+      </section>
+
+      <section id="lumiere">
+        <h2><span class="n">06</span>L'eau est une lentille, un miroir et une loupe à lumière</h2>
+        <span class="src">sim.wgsl.js · fs(), env(), caustic()</span>
+        <p>On reconnaît une goutte sur une page à trois choses : ce qui est dessous paraît plus gros et courbé ; la fenêtre de la pièce s'y reflète, nette, dans la pente ; et la lumière qui la traverse se concentre en une tache claire sur le papier.</p>
+        <p>Au pixel de l'écran, la hauteur est lue par une B-spline cubique sur les cellules : la surface est lisse jusqu'à sa courbure, et ses normales n'ont pas de facettes. La loupe déplace l'endroit où l'on lit la page vers le haut de la pente, d'autant plus que l'eau est épaisse :</p>
+        <div class="eq">\[ \mathbf x_{\text{page}} = \mathbf x + 1{,}6\,\frac{h\,\nabla h}{1 + 0{,}04\,h} \]</div>
+        <p>Le reflet suit la loi de Fresnel (approximation de Schlick, 2 % sous incidence normale) : presque rien au milieu d'une flaque, beaucoup sur les bords pentus. Ce qui s'y reflète est une pièce sombre avec une fenêtre à quatre carreaux en haut à gauche et une lampe chaude à droite. Près du bord, la lumière qui remonte de la tranche de la goutte se perd : le bord est plus sombre.</p>
+        <p>La tache de lumière vient de la même lentille, dans l'autre sens. Un rayon qui tombe en \(\mathbf x\) arrive sur le papier en \(T(\mathbf x) = \mathbf x + k\,\nabla h + \mathbf L\,h\), où \(\mathbf L\) penche la lumière qui vient d'en haut à gauche. Là où les rayons se resserrent, le papier reçoit plus de lumière ; l'éclairement est l'inverse du déterminant du jacobien de \(T\), calculé dans chaque cellule avec \(k = 2{,}2\). Une cellule sèche vaut exactement 1, ce qui laisse le chemin de repos intact.</p>
+      </section>
+
+      <section id="defilement">
+        <h2><span class="n">07</span>L'eau défile avec la page sans rien recopier</h2>
+        <span class="src">dissolve.js · alloc(), frame() ; sim.wgsl.js · P(), clearRows()</span>
+        <p>L'eau est posée sur la page : quand on fait défiler, elle doit partir avec le texte, et la retrouver quand on revient. La grille couvre la fenêtre et déborde d'une hauteur et demie de fenêtre au-dessus et au-dessous (une hauteur sur téléphone). L'eau qui sort de l'écran continue d'y vivre, de couler et de sécher.</p>
+        <p>Ses lignes sont rangées en anneau : la ligne \(y\) de la grille est la ligne \((y + r) mod H\) de la mémoire. Quand la page défile de \(n\) lignes entières, on ajoute \(n\) à \(r\) et l'on efface seulement les \(n\) lignes qui entrent par l'autre bord ; rien n'est recopié. Le reste du défilement, une fraction de cellule, décale le rendu. L'encre garde ses origines en coordonnées de la page entière. Au-delà de la marge, l'eau est perdue.</p>
+        <p>Un petit panneau, hors du canvas (il n'est ni réfracté ni dissous), règle la largeur du bec : un facteur de 0,5 à 3 sur son rayon et sur celui de la pression sous le doigt, avec un débit proportionnel à la surface. Son bouton « Quitter » (ou la touche Échap) multiplie par trois l'évaporation et la vitesse du retour : l'eau sèche et la page se reforme en trois ou quatre secondes, puis la page revient dans le document ordinaire par le même chemin de repos.</p>
+        <p>La session ne se termine pas pendant qu'on défile : la page ne revient dans le document ordinaire que lorsqu'il ne reste ni eau ni encre déplacée, et que personne n'a touché la souris, le clavier ou l'écran depuis 3 s.</p>
+      </section>
+
+      <section id="budget">
+        <h2><span class="n">08</span>Budget</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>Étape</th><th>Où</th><th class="num">Coût</th></tr></thead>
+          <tbody>
+            <tr><td>Grille de la simulation, fenêtre de 1 440 × 900 px (avec les marges)</td><td>GPU</td><td class="num">721 × 1 802 cellules</td></tr>
+            <tr><td>Une image (simulation et rendu), écran de 2 880 × 1 800 px, en versant</td><td>GPU</td><td class="num">60 images/s tenues</td></tr>
+            <tr><td>Une image sur téléphone (cellules de 3 px, moins de passes), 1 170 × 2 532 px</td><td>GPU</td><td class="num">1 à 3 ms</td></tr>
+            <tr><td>Préparation (compilation des passes), pendant un moment d'inactivité</td><td>GPU</td><td class="num">une fois</td></tr>
+            <tr><td>Au repos, page dans le canvas</td><td>GPU</td><td class="num">une recopie</td></tr>
+          </tbody>
+        </table></div>
+        <p>Rien n'est chargé si le navigateur n'a pas HTML-in-Canvas : la page d'accueil reste la page de toujours.</p>
+      </section>
+    </article>
+  </main>
+
+  <script type="module">
+    import '../home/explainer.js';
+  </script>
+</body>
+</html>

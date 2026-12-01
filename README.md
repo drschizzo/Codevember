@@ -53,6 +53,14 @@ npm run new -- marees "Marées" "le sous-titre"   # échafaude une scène
 
 Un changement dans `shared/` touche toutes les scènes : [`tools/regress.html`](tools/regress.html) rend chaque scène à taille et phases fixes avant et après, et `tools/regress.py` compare les deux séries au bruit propre de chaque rendu. Les tests et le contrôle de cohérence tournent avant chaque publication.
 
+## [Dissolve](dissolve/)
+
+Le jour 30 n'a pas de scène : c'est la page d'accueil qui se dissout. On appuie sur la carte du jour 30 et on verse de l'eau sur la page. Les gouttes grossissent le texte qu'elles recouvrent ; sous l'eau, les lettres se décollent, se tordent en filets et se défont en fumée, les vignettes en marbrures de couleur ; quand l'eau sèche, chaque nuage d'encre revient à sa place et la page se reforme. La page reste une vraie page pendant ce temps : elle est peinte dans un canvas (HTML-in-Canvas) et vue à travers une simulation de gouttes en WebGPU. Au repos, l'image est une recopie pixel pour pixel, si bien que le passage de la page ordinaire au canvas ne se voit pas. Chrome 157 ou plus récent.
+
+[Démo en ligne](https://drschizzo.github.io/Codevember/#d30) · [documentation](dissolve/README.md)
+
+[![Dissolve](dissolve/docs/capture.jpg)](https://drschizzo.github.io/Codevember/#d30)
+
 ## [Portal](portal/)
 
 *ici, ailleurs.* Une sphère de trois mètres flotte au ras du sol : la bouche d'un trou de ver. D'un côté, un plateau enneigé la nuit, sous des aurores et des sapins chargés de neige ; dans la bouche, des dunes de gypse en fin d'après-midi, courbées comme dans une boule de cristal, et sur son bord la neige d'ici repliée en anneau. Le vent de là-bas y pousse son sable, qui déborde ici en une langue crème sur la neige, éclairée par le jour qui passe par le trou ; la nuit, de la poudre de diamant scintille dans l'air. La caméra traverse le col, se retourne vers la bouche (qui montre alors la nuit) et revient par l'autre face : un huit. Chaque rayon suit sa géodésique dans la métrique de Morris-Thorne, tabulée au chargement ; la lumière qui traverse est tracée en photons, les dunes naissent du modèle de Werner, le ciel de celui de Hillaire. Trois mondes, trois familles de col.

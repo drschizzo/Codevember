@@ -56,6 +56,11 @@
     .lite + .lite { margin-left: 18px; }
     .lite:hover, .lite:focus-visible { color: var(--gold); border-color: rgba(233, 196, 138, .4); }
 
+    /* (jour 30 : la page elle-même se dissout ; le curseur devient une goutte) */
+    .can-dissolve .no-dissolve { display: none; }
+    .can-dissolve #d30 .frame { touch-action: none; }
+    .dissolving, .dissolving * { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M14 3C14 3 6.5 12 6.5 17a7.5 7.5 0 0 0 15 0C21.5 12 14 3 14 3z' fill='rgba(236,232,225,.16)' stroke='%23ece8e1' stroke-width='1.2'/%3E%3C/svg%3E") 14 24, crosshair !important; }
+
     footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--dim); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 8px 28px; justify-content: space-between; }
     footer kbd { font: 400 11px Inter, system-ui, sans-serif; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; color: var(--fg); }
     @media (prefers-reduced-motion: reduce) { .frame img { transition: opacity .4s; transform: none !important; } }
@@ -264,11 +269,12 @@
         <p class="how">Une sphère flotte au ras de la neige, la nuit, sous des aurores : la bouche d’un trou de ver, qui montre des dunes de gypse en plein jour, courbées comme dans une boule de cristal. Le vent de là-bas y pousse son sable, qui déborde ici en une langue crème sur la neige, éclairée par le jour qui passe ; la caméra traverse le col, se retourne et revient, en huit. Chaque rayon suit sa géodésique dans la métrique de Morris-Thorne ; la lumière et les grains qui traversent sont tracés de la même façon.</p>
       </a><a class="lite" href="portal/?mobile=1">version légère</a><a class="lite" href="portal/explainer.html">documentation</a></li>
 
-      <li class="day soon" id="d30">
-        <div class="frame" aria-hidden="true">À venir</div>
+      <li class="day" id="d30" data-dir="dissolve"><a href="dissolve/explainer.html">
+        <div class="frame"><img class="art" decoding="async" loading="lazy" src="home/dissolve-art.jpg" alt="Une goutte posée sur cette page : les lignes de texte tordues en filets et défaites en fumée" width="640" height="400"><img class="scene" decoding="async" data-src="home/dissolve-scene.jpg" alt="" width="640" height="400"></div>
         <div class="meta"><span class="num">Day 30</span><h2>Dissolve</h2></div>
-        <p class="tag">À paraître</p>
-      </li>
+        <p class="tag">Cette page, sous l’eau</p>
+        <p class="how">Appuyez ici, puis versez de l’eau n’importe où sur la page en gardant le doigt ou le bouton enfoncé. Les gouttes grossissent ce qu’elles recouvrent ; sous l’eau, les lettres se décollent, se tordent en filets puis se défont en fumée, et les images en marbrures de couleur. Lâchez : l’eau sèche, chaque nuage d’encre revient à sa place et la page se reforme. La page reste une vraie page pendant ce temps : elle est peinte dans un canvas (HTML-in-Canvas) et vue à travers une simulation de gouttes en WebGPU.<span class="no-dissolve"> Ce navigateur ne sait pas encore peindre du HTML dans un canvas (il faut Chrome 157 ou plus récent) : la carte mène à la documentation.</span></p>
+      </a><a class="lite" href="dissolve/explainer.html">documentation</a></li>
     </ol>
 
     <footer>
@@ -298,6 +304,29 @@
         const io = new IntersectionObserver((es) => { for (const e of es) { if (e.isIntersecting) load(e.target); e.target.classList.toggle('show', e.isIntersecting); } }, { rootMargin: '-35% 0px -35% 0px' });
         days.forEach((li) => io.observe(li));
       }
+    })();
+    // Jour 30 : la page elle-même se dissout. Le module n'est chargé que si le
+    // navigateur sait peindre du HTML dans un canvas (HTML-in-Canvas) en WebGPU ;
+    // ailleurs, la carte mène à la documentation.
+    (() => {
+      const card = document.querySelector('#d30 > a');
+      const ok = card && !!navigator.gpu && 'requestPaint' in HTMLCanvasElement.prototype
+        && typeof GPUQueue !== 'undefined' && 'drawElementImageToTexture' in GPUQueue.prototype;
+      if (!ok) return;
+      document.documentElement.classList.add('can-dissolve');
+      let mod;
+      const ready = () => (mod ??= import('./dissolve/dissolve.js').then((m) => m.prepare().then(() => m)));
+      (window.requestIdleCallback ?? ((f) => setTimeout(f, 1500)))(() => ready(), { timeout: 4000 });
+      card.addEventListener('pointerdown', (e) => {
+        if (e.button > 0) return;
+        e.preventDefault();
+        let up = false;
+        const rel = (f) => { if (f.pointerId === e.pointerId) up = true; };
+        addEventListener('pointerup', rel, { once: true });
+        ready().then((m) => m.activate(e)).then(() => { removeEventListener('pointerup', rel); if (up) mod.then((m) => m.release(e.pointerId)); });
+      });
+      card.addEventListener('click', (e) => e.preventDefault());
+      card.addEventListener('dragstart', (e) => e.preventDefault());
     })();
   </script>
 </body>
