@@ -53,6 +53,14 @@ npm run new -- marees "Marées" "le sous-titre"   # échafaude une scène
 
 Un changement dans `shared/` touche toutes les scènes : [`tools/regress.html`](tools/regress.html) rend chaque scène à taille et phases fixes avant et après, et `tools/regress.py` compare les deux séries au bruit propre de chaque rendu. Les tests et le contrôle de cohérence tournent avant chaque publication.
 
+## [Portal](portal/)
+
+*ici, ailleurs.* Une sphère de trois mètres flotte au ras du sol : la bouche d'un trou de ver. D'un côté, un plateau enneigé la nuit, sous des aurores et des sapins chargés de neige ; dans la bouche, des dunes de gypse en fin d'après-midi, courbées comme dans une boule de cristal, et sur son bord la neige d'ici repliée en anneau. Le vent de là-bas y pousse son sable, qui déborde ici en une langue crème sur la neige, éclairée par le jour qui passe par le trou ; la nuit, de la poudre de diamant scintille dans l'air. La caméra traverse le col, se retourne vers la bouche (qui montre alors la nuit) et revient par l'autre face : un huit. Chaque rayon suit sa géodésique dans la métrique de Morris-Thorne, tabulée au chargement ; la lumière qui traverse est tracée en photons, les dunes naissent du modèle de Werner, le ciel de celui de Hillaire. Trois mondes, trois familles de col.
+
+[Démo en ligne](https://drschizzo.github.io/Codevember/portal/) · [version légère](https://drschizzo.github.io/Codevember/portal/?mobile=1) · [documentation](https://drschizzo.github.io/Codevember/portal/explainer.html) · [concept](portal/docs/concept.md)
+
+[![Portal](portal/docs/capture.jpg)](https://drschizzo.github.io/Codevember/portal/)
+
 ## [Hive](hive/)
 
 *le rayon qui cherche sa cellule.* Trois cadres d'apiculteur en bois clair, exposés comme des pièces de musée sur de fines tiges. Dans chacun pend un rayon de cire à moitié bâti, dont les alvéoles ne sont pas des hexagones : chaque rayon est pavé d'une seule forme répétée (pentagones en fleur, hexagones en moulinet, pentagones du Caire, ou le « chapeau » apériodique de 2023), avec du miel, des opercules, un cœur de vieille cire et une lisière fraîche. Une onde descend de la barre du haut : les alvéoles se déforment toutes ensemble sans laisser de jour, deviennent un instant losanges, carrés ou triangles, puis retrouvent leur dessin, chaque alvéole à la place de sa voisine. Un seul sommet libre par pavage, dans un triangle de centres de rotation ; l'aire de chaque alvéole reste exacte.

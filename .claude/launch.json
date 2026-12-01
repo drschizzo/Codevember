@@ -394,6 +394,16 @@
         "hive"
       ],
       "port": 8290
+    },
+    {
+      "name": "portal",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        ".claude/serve.py",
+        "8300",
+        "portal"
+      ],
+      "port": 8300
     }
   ]
 }

@@ -43,6 +43,8 @@
 //                       bande après bande, et recouvrent l'image
 //   veil     → Veil     un voile tombe sur l'image, puis se lève par le centre
 //                       au bout d'un cordon et découvre le jour suivant
+//   lens     → Portal   une bouche s'ouvre au centre : le jour suivant y paraît,
+//                       courbé, et l'image d'ici se replie autour en anneau
 //
 // screenUV : origine en haut à gauche, y vers le bas.
 import * as THREE from 'three/webgpu';
@@ -427,6 +429,20 @@ export function createTransitions(slots) {
       const lip = exp(abs(r.sub(hole)).negate().div(0.01)).mul(float(1).sub(smoothstep(0.9, 1, p)));
       const silver = vec3(0.9, 0.92, 0.95);
       return mix(a.mul(float(1).sub(pull)), B(uv), m).add(silver.mul(lip.mul(0.7)));
+    },
+    // → Portal : une bouche de trou de ver s'ouvre au centre et grandit ; le
+    // jour suivant y paraît, courbé comme dans une boule, et l'image d'ici est
+    // déviée autour d'elle (lentille ponctuelle : β = r − R²/r, un anneau
+    // d'Einstein de rayon R), jusqu'à ce que la bouche remplisse l'image
+    lens: () => {
+      const d = uv.sub(0.5).mul(asp), r = length(d).max(1e-4);
+      const R = pow(p, 1.5).mul(length(asp).mul(0.6));
+      const beta = r.sub(R.mul(R).div(r)).max(0);
+      const a = A(d.mul(beta.div(r)).div(asp).add(0.5));
+      const k = r.div(R.max(1e-4));
+      const bUV = d.div(asp).mul(mix(float(2.2), float(1), p)).mul(float(0.55).add(k.mul(k).mul(0.45))).add(0.5);
+      const m = smoothstep(R.add(0.004), R.sub(0.004), r);
+      return mix(a, B(bUV), m);
     },
     // → Anamorph : une ombre bleue balaie l'image en tournant autour d'un pied
     // posé en bas du cadre, comme celle du tas au soleil de minuit ; ce qu'elle

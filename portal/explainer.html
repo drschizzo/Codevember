@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#050506">
+  <title>Portal · défis techniques</title>
+  <meta name="description" content="Comment Portal est calculé : la forme d'un trou de ver, les géodésiques de la lumière, la bouche dans la chaîne d'image, la lumière et le sable qui traversent, des dunes nées de leurs règles.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,400;1,9..144,300&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <link rel="stylesheet" href="../home/explainer.css">
+</head>
+<body>
+  <nav class="top"><div class="in">
+    <a href="../">Codevember</a><span class="day">Day 29</span><span class="crumb">Portal · défis techniques</span>
+    <span class="sp"></span><a class="open" href="./">Ouvrir la scène</a>
+  </div></nav>
+
+  <main>
+    <header class="hero">
+      <div class="kicker">Day 29 · Portal · ici, ailleurs</div>
+      <h1>Comment on dessine un trou de ver qu'on peut traverser</h1>
+      <p class="lede">Une sphère flotte au ras du sol. Elle n'a pas de surface : c'est une ouverture sur un autre lieu, que l'on voit courbé, et à travers laquelle passent la lumière du jour et le sable de là-bas. La caméra la traverse et revient. Pour que l'image soit juste, chaque rayon de lumière qui entre dans la sphère suit le chemin que lui impose la géométrie de l'espace, calculée d'après la relativité générale. Le reste (le ciel, les dunes, la neige, les décors) est calculé lui aussi, une fois au chargement.</p>
+    </header>
+
+    <figure class="cover">
+      <img src="docs/capture.jpg" alt="La nuit sur un plateau enneigé, des aurores au-dessus de sapins ; une sphère au ras du sol montre des dunes au soleil ; une langue de sable crème en déborde sur la neige" width="1600" height="1000">
+      <figcaption>La graine ix : ici, la neige la nuit ; dans la bouche, les dunes de gypse en fin d'après-midi. Au bord de la sphère, la neige et les sapins d'ici se replient en un anneau fin. Le désert déborde de la bouche en une langue de sable crème, éclairée par le jour qui passe.</figcaption>
+    </figure>
+
+    <nav class="toc" aria-label="Sommaire"><h2>Sommaire</h2><ol></ol></nav>
+
+    <article>
+      <section id="col">
+        <h2><span class="n">01</span>Le trou de ver est une forme d'espace, nulle part ailleurs que dans sa sphère</h2>
+        <span class="src">src/gen/wormhole.js · makeThroat()</span>
+        <p>Un trou de ver se décrit par une seule fonction : le rayon \(r\) des sphères concentriques en fonction de la distance \(\ell\) que l'on parcourt vers le centre. En espace ordinaire, \(r = \ell\) : avancer d'un mètre vers le centre retire un mètre au rayon. Dans un trou de ver, le rayon cesse de décroître à une valeur \(\rho\) (la gorge, ou col), puis remonte : on est passé de l'autre côté. C'est la métrique de Morris et Thorne :</p>
+        <div class="eq">\[ ds^2 = -dt^2 + d\ell^2 + r(\ell)^2\,(d\theta^2 + \sin^2\theta\,d\varphi^2) \]</div>
+        <p>Le trou de ver d'<i>Interstellar</i> (James, von Tunzelmann, Franklin et Thorne, 2015) raccorde le col à l'espace plat par une arctangente : sa courbure, faible, s'étend à l'infini, et chaque pixel de l'image doit en tenir compte. Ici le raccord est une quintique en \(r'\), qui atteint \(r' = 1\) (l'espace plat) à la distance finie \(\ell_s = a + W\). Au-delà du rayon \(R_s = \rho + W/2\), l'espace est exactement celui d'un rendu ordinaire.</p>
+        <div class="eq">\[ r'(\ell) = S\!\left(\frac{|\ell| - a}{W}\right), \quad S(x) = 6x^5 - 15x^4 + 10x^3 \]</div>
+        <p>Trois paramètres font trois familles : un col large et une lentille étroite (\(\rho\) ≈ 1,25 m, \(W\) ≈ 0,3 m), un col long (\(a\) jusqu'à 1,5 m), un col fin sous une lentille large (\(\rho\) ≈ 0,3 m, \(W\) ≈ 2,5 m). Toutes les bouches mesurent entre 1,3 et 1,9 m de rayon.</p>
+        <figure id="fig-profil"><figcaption><b>Le profil et le diagramme de plongement.</b> À gauche, \(r(\ell)\) ; à droite, la surface de révolution qui a la même géométrie (sa pente vaut \(\sqrt{1 - r'^2}\)), coupée par son axe : deux feuilles planes reliées par la gorge. Régler \(\rho\), \(a\), \(W\). La surface ne sert qu'à voir : la lumière, elle, suit \(r(\ell)\).</figcaption></figure>
+      </section>
+
+      <section id="geodesiques">
+        <h2><span class="n">02</span>La lumière suit les géodésiques, et son destin se lit dans un seul nombre</h2>
+        <span class="src">src/gen/wormhole.js · traceRay(), sweep()</span>
+        <p>Un rayon de lumière reste dans le plan qui contient le centre et sa direction. Son paramètre d'impact \(b\) (la distance à laquelle il passerait du centre en ligne droite) se conserve. Les équations de James et al. (éq. A.7), dans ce plan :</p>
+        <div class="eq">\[ \frac{d\ell}{dt} = p, \qquad \frac{d\varphi}{dt} = \frac{b}{r^2}, \qquad \frac{dp}{dt} = \frac{b^2\,r'}{r^3}, \qquad p^2 + \frac{b^2}{r^2} = 1 \]</div>
+        <p>La dernière égalité dit tout du destin du rayon. Tant que \(r > b\), il avance. S'il atteint \(r = b\), il rebrousse chemin. Comme \(r\) ne descend jamais sous \(\rho\), un rayon tel que \(b &lt; \rho\) traverse toujours, et un rayon tel que \(b &gt; \rho\) revient toujours de son côté. Près de \(b = \rho\), le rayon tourne autour du col avant de partir : c'est l'anneau d'Einstein, une suite d'anneaux de plus en plus fins.</p>
+        <figure id="fig-rayons"><figcaption><b>Un faisceau parallèle sur le col, vu de dessus.</b> Les rayons dorés passent la gorge (en pointillé) et continuent sur l'autre feuille, dessinée ici en miroir ; les pâles reviennent. Régler la famille et la largeur du faisceau. L'intégration est celle du chargement (Runge-Kutta, pas fixe ici).</figcaption></figure>
+      </section>
+
+      <section id="table">
+        <h2><span class="n">03</span>Une table de 48 × 1 024 remplace une intégrale par pixel</h2>
+        <span class="src">src/gen/wormhole.js · buildTables(), tableB()</span>
+        <p>Le shader n'intègre rien. Pour un rayon parti de la sphère (ou de la caméra, pendant la traversée), le destin est connu, et l'angle balayé \(\Delta\varphi\) suffit pour placer le point et la direction de sortie : la sortie se fait sur la sphère de rayon \(R_s\), à l'angle de \(\Delta\varphi\), sous le même angle à la normale qu'à l'entrée (\(\sin\alpha = b/R_s\)). Le chargement intègre donc \(\Delta\varphi\) une fois, en 48 lignes (la distance \(\ell\) de la caméra au col) sur 1 024 colonnes (le paramètre \(b\)), avec Dormand-Prince 5(4) à une tolérance de \(10^{-9}\).</p>
+        <p>La difficulté est dans les colonnes. \(\Delta\varphi(b)\) a deux pointes : au rasant (\(b \to R_s\)), elle part en racine carrée ; au cercle critique (\(b \to \rho\)), elle croît comme un logarithme. Une grille régulière en \(b\) se trompe de 0,06 rad (3,4°) au bord de la bouche, ce qui suffit à faire voir un cercle. Les colonnes suivent donc des coordonnées qui défont ces deux pointes :</p>
+        <div class="eq">\[ \text{traverse : } b = \rho\,(1 - e^{-16c}) \]</div>
+        <div class="eq">\[ \text{rebrousse : } b = \rho + (r_c - \rho)\,e^{-1{,}5\,c^2/(1-c^2)} \]</div>
+        <div class="eq">\[ \text{s'éloigne : } b = r_c \sin\frac{\pi c}{2} \]</div>
+        <div class="note check"><b>Ce que vérifient les tests</b><p>L'équation des rayons et la quadrature de \(\int b\,d\ell / (r\sqrt{r^2 - b^2})\) s'accordent à \(2\cdot10^{-5}\) près ; la table relue par interpolation reste à 0,05 rad de la valeur exacte partout où \(\Delta\varphi\) &lt; 8 rad (au-delà, les anneaux sont plus fins qu'un pixel).</p></div>
+        <figure id="fig-table"><figcaption><b>\(\Delta\varphi\) en fonction de \(b\) (caméra hors de la bouche).</b> En haut, en \(b\) : deux pentes infinies. En bas, dans les coordonnées de la table : des courbes que l'interpolation linéaire suit. Régler la famille.</figcaption></figure>
+      </section>
+
+      <section id="identification">
+        <h2><span class="n">04</span>Les deux bouches sont recollées par un miroir, pour qu'on ressorte à l'endroit</h2>
+        <span class="src">src/gen/wormhole.js · M_ID, mirror()</span>
+        <p>Les sphères des deux côtés se correspondent point à point : il faut choisir comment. Avec l'identité (le point \(n\) d'ici est le point \(n\) de là-bas), un rayon qui entre par le nord ressort par le nord en s'éloignant : sa composante radiale s'inverse, les autres non. C'est une réflexion, et l'autre monde apparaît en miroir. Avec \(M = \mathrm{diag}(1, 1, -1)\), on entre par le nord d'ici et on ressort par le sud de là-bas, dans la même direction. Les deux réflexions se composent en une rotation : l'ailleurs se voit à l'endroit, et un voyageur ressort comme il est entré.</p>
+        <figure id="fig-miroir"><figcaption><b>Un « F » posé dans l'autre monde, vu à travers la bouche.</b> Avec l'identité, il se lit à l'envers ; avec \(M\), à l'endroit. Les tests rendent la même image en Node et vérifient le sens de lecture.</figcaption></figure>
+      </section>
+
+      <section id="huit">
+        <h2><span class="n">05</span>La caméra trace un huit, fermé par symétrie</h2>
+        <span class="src">src/gen/path.js · buildPath()</span>
+        <p>La caméra est repérée dans les coordonnées de la bouche : sa distance \(\ell\) le long du col et une direction \(n\). Dans le col, elle suit deux géodésiques radiales (\(b = 0\)), le long de deux directions à \(\pm\gamma\) de l'axe : un aller par l'une, un retour par l'autre. Dans chaque monde, un lobe relie la sortie à l'entrée : une jambe droite, un grand virage, une jambe droite.</p>
+        <p>Le virage a une courbure en fenêtre de Tukey (nulle aux raccords) qui fait tourner le cap de \(\pi + 2\gamma\). Seule la moitié du lobe est construite. La longueur du virage est cherchée par dichotomie pour que le milieu tombe sur l'axe, et la seconde moitié est le reflet de la première : le lobe se ferme exactement. La visée part de la tangente à la sortie (on découvre l'autre monde), puis se retourne vers la bouche pendant la jambe droite, où la caméra ralentit (une respiration \(K_7\) qui retombe sur ses pieds).</p>
+        <div class="note check"><b>Ce que vérifient les tests</b><p>Le huit se referme ; il traverse deux fois le col, radialement ; la rotation de la visée reste sous 25°/s, mesurée image par image à 120 i/s ; la caméra ne descend jamais sous 1,2 m.</p></div>
+        <figure id="fig-huit"><figcaption><b>Le huit vu de dessus.</b> Le lobe d'ici en bleu, en haut ; celui de là-bas en doré, en bas, dans le repère de sa bouche (on ressort de l'autre côté) ; le cercle est la bouche, où les deux se raccordent. Le point est la caméra, le trait sa visée. Régler \(\gamma\) et la distance du plan large.</figcaption></figure>
+      </section>
+
+      <section id="sources">
+        <h2><span class="n">06</span>Trois sources pour la couleur d'un rayon dévié</h2>
+        <span class="src">src/scene/lens.js · node(), marchCube() ; src/core.js · renderWindow()</span>
+        <p>Une fois sorti, un rayon file en ligne droite dans un monde ordinaire. Il reste à savoir ce qu'il y voit. La bouche est une passe de la chaîne d'image, après l'anticrénelage temporel, et elle consulte trois sources dans l'ordre :</p>
+        <p><b>L'image elle-même.</b> Un rayon qui revient dans le monde de la caméra touche souvent un point visible à l'écran. On le projette, on vérifie que le point tramé à cet endroit est bien sur le rayon (à 0,7° près, un critère d'angle qui tient sur un sol vu en rasant) et on reprend son pixel, avec ses ombres et son occlusion. Au bord de la sphère, la déviation s'annule et ce pixel est le pixel lui-même : le bord ne se voit pas.</p>
+        <p><b>Une fenêtre sur l'autre monde.</b> Quand la bouche remplit l'écran, l'autre monde est rendu à chaque image, en 1 536 × 1 536, depuis le point où sort le rayon central, avec une ouverture qui couvre les coins de l'écran.</p>
+        <p><b>Les captures cubiques.</b> Au chargement, chaque monde est capturé depuis le centre de sa bouche : la couleur (avec ses niveaux de flou) et la distance. Un rayon de sortie part de la sphère, pas du centre : une marche le long du rayon (22 pas qui croissent d'un facteur 1,9, puis 14 dichotomies) trouve où il passe derrière la surface que la distance décrit. Le niveau de flou suit la vitesse à laquelle la direction de sortie change d'un pixel à l'autre, ce qui efface les anneaux critiques trop fins.</p>
+        <div class="note trap"><b>Une capture n'est pas une image</b><p>Rendue dans une cible, une capture passe par le tone mapping de la sortie : les distances ressortent négatives ou saturées, et la parallaxe se perd. Les captures se font donc sans tone mapping ni espace de couleur de sortie. Et l'eau du salar, qui reflète la bouche, lit ces cubes : pendant qu'on les écrit, elle lit un cube factice, car WebGPU interdit de lire et d'écrire la même texture dans une passe.</p></div>
+        <div class="note trap"><b>Un cube garde l'instant où il a été pris</b><p>Les captures sont faites une fois, au chargement. Des flocons ou des grains qui y entrent y restent figés, puis se remettent à bouger quand la fenêtre prend le relais. Ce qui bouge n'entre donc pas dans les cubes, et ne se voit pas non plus à travers la bouche : la poudre de diamant monte en fondu sur les quatre premiers mètres après la sortie du col. La fenêtre elle-même remplace le cube en fondu enchaîné pendant l'approche. Et les paillettes du sol font au moins 0,8 pixel : plus petites, l'anticrénelage temporel les efface en vue directe, alors que la fenêtre, qui n'y passe pas, les garde, et la neige cesse de scintiller au moment où l'on sort du col.</p></div>
+      </section>
+
+      <section id="photons">
+        <h2><span class="n">07</span>La lumière qui passe se pose en caustiques</h2>
+        <span class="src">src/scene/photons.js · createPhotons()</span>
+        <p>La bouche arrête la lumière qui la frappe et en laisse sortir une autre. Le soleil de là-bas, vu à travers elle, éclaire le sol d'ici ; le soleil d'ici, dévié sans traverser, retombe autour de l'ombre de la bouche. Pour le calculer, un million de photons partent du soleil de chaque monde en faisceau parallèle sur la bouche, suivent leur géodésique (les mêmes fonctions que l'image) et tombent sur le sol du monde où ils ressortent. Chacun dépose son flux dans une carte d'éclairement de 32 m de côté (384²) par addition : c'est la carte de photons de Jensen (1996), réduite à ses caustiques. S'y ajoute le ciel de l'autre monde vu à travers la bouche, rassemblé pour chaque point du sol sur 64 directions de la calotte qu'elle occupe.</p>
+        <figure id="fig-photons"><figcaption><b>Les photons du soleil sur le sol, vus de dessus.</b> En doré, ceux qui ont traversé (le jour de l'autre monde) ; en blanc, ceux qui ont été déviés (l'anneau autour de l'ombre, en gris). Régler la hauteur du soleil et la famille. Ici 3 000 photons calculés par quadrature ; la scène en lance un million sur le GPU.</figcaption></figure>
+      </section>
+
+      <section id="dunes">
+        <h2><span class="n">08</span>Les dunes naissent de trois règles</h2>
+        <span class="src">src/gen/dunes.js · werner()</span>
+        <p>Les dunes de gypse ne sont pas dessinées : elles sont le résultat du modèle de B. T. Werner (1995). Le sable est empilé en plaques sur une grille. Une plaque prise au hasard est emportée de cinq cellules sous le vent. Elle s'y dépose avec une probabilité de 0,6 sur du sable, de 0,4 sur le sol nu, et à coup sûr à l'abri d'une crête (sous 15°) ; sinon elle repart. Après chaque mouvement, une pente plus raide que deux plaques d'écart (environ 33°) s'éboule. De ces règles locales naissent des dunes transverses quand le sable abonde, des barkhanes quand il manque, avec leur flanc au vent en pente douce et leur face d'avalanche à l'angle de talus. La grille est périodique et pave la plaine jusqu'à l'horizon.</p>
+        <figure id="fig-werner"><figcaption><b>Le modèle de Werner sur 96 × 96 cellules.</b> Vent de gauche à droite, relief ombré en lumière rasante. Régler la quantité de sable et lancer : les dunes se forment en quelques secondes. La scène tourne la même chose sur 176 × 176 cellules, 380 passes, dans un worker.</figcaption></figure>
+      </section>
+
+      <section id="budget">
+        <h2><span class="n">09</span>Budget</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>Étape</th><th>Où</th><th class="num">Coût</th></tr></thead>
+          <tbody>
+            <tr><td>Tables du col (48 × 1 024 rayons)</td><td>worker</td><td class="num">≈ 1,5 s</td></tr>
+            <tr><td>Ciel de chaque monde (Hillaire, 512 × 256)</td><td>worker</td><td class="num">≈ 0,8 s</td></tr>
+            <tr><td>Dunes de Werner (176², 380 passes)</td><td>worker</td><td class="num">≈ 1,2 s</td></tr>
+            <tr><td>Relief, maillage (500 000 sommets) et lumière cuite</td><td>worker, par monde</td><td class="num">≈ 3 à 4 s</td></tr>
+            <tr><td>Chargement complet (mondes en parallèle, captures, photons)</td><td>page</td><td class="num">≈ 6 s</td></tr>
+            <tr><td>Une image, 1 920 × 1 080, qualité Haute</td><td>GPU</td><td class="num">16 à 22 ms</td></tr>
+            <tr><td>Une image, version mobile, 1 280 × 720</td><td>GPU</td><td class="num">5 à 7 ms</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+    </article>
+
+    <footer class="end">
+      <a href="./">Ouvrir Portal</a>
+      <a href="https://github.com/drschizzo/Codevember/blob/main/portal/README.md">README</a>
+      <a href="https://github.com/drschizzo/Codevember/blob/main/portal/docs/concept.md">La démarche</a>
+      <span class="sp"></span>
+      <a href="../">Tous les jours</a>
+    </footer>
+  </main>
+
+  <script type="module">
+    import { demo, C, TAU, lerp, label, alpha } from '../home/explainer.js';
+    import { makeThroat, sweep, buildTables, lookup, tableB, FAMILIES, enterRay, mirror } from './src/gen/wormhole.js';
+    import { buildPath } from './src/gen/path.js';
+    import { werner } from './src/gen/dunes.js';
+
+    const FAM = { franc: { rho: 1.26, a: 0, W: 0.32 }, tunnel: { rho: 0.83, a: 1.2, W: 1.2 }, oeil: { rho: 0.3, a: 0, W: 2.45 } };
+    const famBtns = (key) => Object.keys(FAM).map((k) => ({ label: FAMILIES[k].label, onClick: (d) => { d.state.fam = k; d.state.cache = null; } }));
+    const fr = (x, n = 2) => x.toFixed(n).replace('.', ',');
+
+    // ── 01 · profil et plongement ──
+    demo('#fig-profil', {
+      title: 'r(ℓ) et diagramme de plongement', aspect: 2.2,
+      controls: [
+        { key: 'rho', label: 'ρ (m)', min: 0.2, max: 1.4, step: 0.01, value: 0.83, fmt: (v) => fr(v) },
+        { key: 'a', label: 'a (m)', min: 0, max: 1.6, step: 0.01, value: 1.2, fmt: (v) => fr(v) },
+        { key: 'W', label: 'W (m)', min: 0.2, max: 2.8, step: 0.01, value: 1.2, fmt: (v) => fr(v) },
+      ],
+      draw(g, d) {
+        const T = makeThroat({ rho: d.s.rho, a: d.s.a, W: d.s.W });
+        const L = T.ls + 2, w2 = d.w / 2;
+        // r(ℓ)
+        const sx = (l) => 30 + ((l + L) / (2 * L)) * (w2 - 50), sy = (r) => d.h - 30 - (r / (T.Rs + 2)) * (d.h - 60);
+        g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(sx(-L), sy(0)); g.lineTo(sx(L), sy(0)); g.moveTo(sx(0), sy(0)); g.lineTo(sx(0), 20); g.stroke();
+        g.setLineDash([4, 4]); g.strokeStyle = C.dim;
+        for (const l of [-T.ls, T.ls]) { g.beginPath(); g.moveTo(sx(l), sy(0)); g.lineTo(sx(l), 20); g.stroke(); }
+        g.setLineDash([]);
+        g.strokeStyle = C.c1; g.lineWidth = 2; g.beginPath();
+        for (let i = 0; i <= 300; i++) { const l = -L + (2 * L * i) / 300; const p = [sx(l), sy(T.r(l))]; i ? g.lineTo(...p) : g.moveTo(...p); }
+        g.stroke();
+        label(g, 'r(ℓ)', 34, 26); label(g, '−ℓs', sx(-T.ls) - 10, sy(0) + 16, { size: 11 }); label(g, 'ℓs', sx(T.ls) - 6, sy(0) + 16, { size: 11 });
+        // plongement : z(ℓ) = ∫ √(1 − r′²)
+        const pts = []; let z = 0; const n = 300;
+        for (let i = 0; i <= n; i++) { const l = (L * i) / n; if (i) { const r1 = T.r1(l - L / n / 2); z += Math.sqrt(Math.max(0, 1 - r1 * r1)) * (L / n); } pts.push([T.r(l), z]); }
+        const zm = Math.max(0.6, z), cx = w2 + w2 / 2, k = Math.min((w2 - 30) / (2 * (T.Rs + 2)), (d.h - 50) / (2 * zm + 0.5));
+        g.strokeStyle = C.c2; g.lineWidth = 2;
+        for (const sgx of [-1, 1]) for (const sgz of [-1, 1]) { g.beginPath(); pts.forEach(([r, zz], i) => { const p = [cx + sgx * r * k, d.h / 2 - sgz * zz * k]; i ? g.lineTo(...p) : g.moveTo(...p); }); g.stroke(); }
+        label(g, 'ici', cx + (T.Rs + 1.2) * k, d.h / 2 - zm * k - 6, { size: 11 }); label(g, 'là-bas', cx + (T.Rs + 1.2) * k, d.h / 2 + zm * k + 14, { size: 11 });
+        d.status(`Rs = ${fr(T.Rs)} m · ℓs = ${fr(T.ls)} m`);
+      },
+    });
+
+    // ── 02 · faisceau de rayons ──
+    // un rayon du faisceau : part de la droite x = −X0 (espace plat), à la
+    // hauteur y = b, vers +x ; moment cinétique signé −b (dφ/dt = −b/r²)
+    function rayPts(T, b, lMax) {
+      const X0 = T.Rs + 2.6, r0 = Math.hypot(X0, b);
+      let l = T.ls + (r0 - T.Rs), phi = Math.atan2(b, -X0), p = -X0 / r0;
+      const bb = -b;
+      const f = (l, p) => { const r = T.r(l); return [p, (bb * bb * T.r1(l)) / (r * r * r), bb / (r * r)]; };
+      const out = [], h = 0.015;
+      for (let s = 0; s < 3000; s++) {
+        out.push([l, phi]);
+        const k1 = f(l, p), k2 = f(l + h * k1[0] / 2, p + h * k1[1] / 2), k3 = f(l + h * k2[0] / 2, p + h * k2[1] / 2), k4 = f(l + h * k3[0], p + h * k3[1]);
+        l += (h / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]); p += (h / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]); phi += (h / 6) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]);
+        if (Math.abs(l) > lMax && s > 5) break;
+      }
+      return out;
+    }
+    demo('#fig-rayons', {
+      title: 'Géodésiques dans le plan du rayon', aspect: 1.9,
+      controls: [{ key: 'w', label: 'Largeur du faisceau (× Rs)', min: 0.2, max: 1.3, step: 0.01, value: 1.1, fmt: (v) => fr(v) }],
+      buttons: famBtns(),
+      setup(d) { d.state.fam = 'tunnel'; },
+      draw(g, d) {
+        const T = makeThroat(FAM[d.state.fam]), lMax = T.ls + 3.4;
+        const k = Math.min(d.w / 2, d.h) / (2 * (T.Rs + 3.2)) * 1.0, cxA = d.w * 0.27, cxB = d.w * 0.73, cy = d.h / 2;
+        // les deux feuilles : la bouche (Rs) et la gorge (ρ)
+        for (const cx of [cxA, cxB]) {
+          g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath(); g.arc(cx, cy, T.Rs * k, 0, TAU); g.stroke();
+          g.setLineDash([3, 4]); g.beginPath(); g.arc(cx, cy, T.rho * k, 0, TAU); g.stroke(); g.setLineDash([]);
+        }
+        label(g, 'ici', cxA, 18, { align: 'center' }); label(g, 'là-bas (en miroir)', cxB, 18, { align: 'center' });
+        const NR = 27;
+        for (let i = 0; i < NR; i++) {
+          const b = ((i + 0.5) / NR - 0.5) * 2 * T.Rs * d.s.w;
+          const pts = rayPts(T, b, lMax), through = Math.abs(b) < T.rho;
+          g.strokeStyle = through ? alpha(C.c1, 0.85) : alpha(C.ink, 0.5); g.lineWidth = 1.4; g.beginPath();
+          let side = 1, first = true;
+          for (const [l, phi] of pts) {
+            const s = l >= 0 ? 1 : -1; const r = T.r(l);
+            const cx = s > 0 ? cxA : cxB;
+            const x = cx + Math.cos(phi) * r * k * (s > 0 ? 1 : -1), y = cy - Math.sin(phi) * r * k;
+            if (s !== side) { g.stroke(); g.beginPath(); first = true; side = s; }
+            first ? g.moveTo(x, y) : g.lineTo(x, y); first = false;
+          }
+          g.stroke();
+        }
+        d.status(`${FAMILIES[d.state.fam].label} · ρ = ${fr(T.rho)} m, Rs = ${fr(T.Rs)} m`);
+      },
+    });
+
+    // ── 03 · Δφ(b) et les coordonnées de la table ──
+    demo('#fig-table', {
+      title: 'Δφ en fonction de b', aspect: 2,
+      buttons: famBtns(),
+      setup(d) { d.state.fam = 'franc'; },
+      draw(g, d) {
+        const T = makeThroat(FAM[d.state.fam]);
+        if (!d.state.cache) {
+          const N = 400, rc = T.Rs, A = [], B = [];
+          for (let j = 0; j < N; j++) { const b = (j / (N - 1)) * rc * 0.9999; A.push([b, Math.min(30, sweep(T, T.ls, b, true).dphi)]); }
+          for (const ch of [0, 1]) for (let j = 0; j < N; j++) { const c = j / (N - 1); const b = tableB(T, rc, ch, j, N); B.push([ch, c, Math.min(30, sweep(T, T.ls, b, true).dphi)]); }
+          d.state.cache = { A, B };
+        }
+        const { A, B } = d.state.cache, h2 = d.h / 2;
+        const ymax = 12;
+        const plot = (pts, y0, xs, col) => { g.strokeStyle = col; g.lineWidth = 1.8; g.beginPath(); pts.forEach(([x, y], i) => { const p = [30 + xs(x) * (d.w - 50), y0 + h2 - 22 - Math.min(y, ymax) / ymax * (h2 - 40)]; i ? g.lineTo(...p) : g.moveTo(...p); }); g.stroke(); };
+        plot(A.filter(([b]) => b < T.rho), 0, (b) => b / T.Rs, C.c1); plot(A.filter(([b]) => b > T.rho), 0, (b) => b / T.Rs, C.c2);
+        const xr = 30 + (T.rho / T.Rs) * (d.w - 50);
+        g.strokeStyle = C.grid; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(xr, 14); g.lineTo(xr, h2 - 20); g.stroke(); g.setLineDash([]);
+        label(g, 'b → (0 … Rs)', 30, h2 - 6, { size: 11 }); label(g, 'ρ', xr + 4, 24, { size: 11 });
+        plot(B.filter((q) => q[0] === 0).map((q) => [q[1] * 0.48, q[2]]), h2, (x) => x, C.c1);
+        plot(B.filter((q) => q[0] === 1).map((q) => [0.52 + q[1] * 0.48, q[2]]), h2, (x) => x, C.c2);
+        label(g, 'colonnes : traverse (c → 1 : b → ρ) | rebrousse (c → 0 : rasant)', 30, d.h - 6, { size: 11 });
+        d.status(`${FAMILIES[d.state.fam].label} · Δφ plafonné à ${ymax} rad pour le dessin`);
+      },
+    });
+
+    // ── 04 · le F à travers la bouche ──
+    demo('#fig-miroir', {
+      title: 'Identification des bouches', aspect: 2.2,
+      buttons: [{ key: 'id', label: 'Identité (au lieu de M)', toggle: true, value: false }],
+      draw(g, d) {
+        const T = makeThroat(FAM.franc);
+        const W = Math.round(d.w / 3), H = Math.round(d.h / 3);
+        const img = g.createImageData(W, H);
+        const fov = 0.9, o = [0, 0, T.Rs + 3.5];
+        const sky = (dir, world) => {
+          const az = Math.atan2(dir[0], -dir[2]) * 180 / Math.PI, el = Math.asin(Math.max(-1, Math.min(1, dir[1]))) * 180 / Math.PI;
+          if (world === 'B' && ((az > -4 && az < -2 && el > -6 && el < 6) || (az > -4 && az < 4 && el > 4 && el < 6) || (az > -4 && az < 2 && el > -1 && el < 1))) return [20, 20, 24];
+          const ck = (Math.floor(az / 15) + Math.floor(el / 7.5)) & 1;
+          return world === 'A' ? (ck ? [70, 90, 130] : [100, 120, 160]) : (ck ? [230, 190, 120] : [245, 220, 170]);
+        };
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+          let dv = [((2 * (x + 0.5)) / W - 1) * Math.tan(fov / 2), (1 - (2 * (y + 0.5)) / H) * Math.tan(fov / 2) * H / W, -1];
+          const l = Math.hypot(...dv); dv = dv.map((v) => v / l);
+          const e = enterRay(T, null, o, dv, 1);
+          let c;
+          if (!e) c = sky(dv, 'A'); else if (e.side > 0) c = sky(e.dir, 'A'); else c = sky(d.s.id ? e.dir : mirror(e.dir), 'B');
+          const i = (y * W + x) * 4; img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = 255;
+        }
+        const off = new OffscreenCanvas(W, H); off.getContext('2d').putImageData(img, 0, 0);
+        g.imageSmoothingEnabled = false; g.drawImage(off, 0, 0, d.w, d.h);
+        d.status(d.s.id ? 'identité : le F se lit en miroir' : 'M = diag(1, 1, −1) : le F se lit à l\'endroit');
+      },
+    });
+
+    // ── 05 · le huit ──
+    demo('#fig-huit', {
+      title: 'Le chemin de la caméra', aspect: 1.6, animate: true,
+      controls: [
+        { key: 'g', label: 'γ (rad)', min: 0.2, max: 0.4, step: 0.005, value: 0.3, fmt: (v) => fr(v, 3) },
+        { key: 'far', label: 'Plan large (m)', min: 7, max: 11, step: 0.1, value: 8.8, fmt: (v) => fr(v, 1) },
+      ],
+      draw(g, d) {
+        const key = `${d.s.g}|${d.s.far}`;
+        if (d.state.key !== key) {
+          const lobe = { far: d.s.far, eye: 1.65, mouthH: 1.7, rise: 0.2 };
+          d.state.P = buildPath({ throat: FAM.franc, gamma: d.s.g, dir: 1, lobes: [lobe, lobe], duration: 48 });
+          d.state.key = key;
+        }
+        // (ici en haut ; là-bas en bas, dans le repère de sa bouche : z retourné)
+        const P = d.state.P, T = P.T, k = Math.min(d.w, d.h) / (2 * (d.s.far + 2.5)), cx = d.w / 2, cy = d.h / 2;
+        const XY = (x, z) => [cx + x * k, cy - z * k];
+        g.strokeStyle = C.grid; g.beginPath(); g.arc(...XY(0, 0), T.Rs * k, 0, TAU); g.stroke();
+        for (const sg of [1, -1]) {
+          g.strokeStyle = sg > 0 ? C.c2 : C.c1; g.lineWidth = 1.8; g.beginPath(); let first = true;
+          for (const e of P.samples) { if (Math.sign(e.l) !== sg) { first = true; continue; } const r = T.r(e.l); const p = XY(e.n[0] * r, sg * e.n[2] * r); first ? g.moveTo(...p) : g.lineTo(...p); first = false; }
+          g.stroke();
+        }
+        const u = (d.t / 24) % 1, e = P.at(u), r = T.r(e.l), sg = e.l < 0 ? -1 : 1, p = XY(e.n[0] * r, sg * e.n[2] * r);
+        g.fillStyle = C.ink; g.beginPath(); g.arc(...p, 4, 0, TAU); g.fill();
+        g.strokeStyle = C.ink; g.lineWidth = 1.2; g.beginPath(); g.moveTo(...p); g.lineTo(p[0] + e.fwd[0] * 26, p[1] - sg * e.fwd[2] * 26); g.stroke();
+        d.status(`u = ${fr(u)} · ${Math.abs(e.l) < T.ls ? 'dans le col' : e.l > 0 ? 'ici' : 'là-bas'}`);
+      },
+    });
+
+    // ── 07 · photons ──
+    demo('#fig-photons', {
+      title: 'Photons du soleil, vus de dessus', aspect: 1.6,
+      controls: [{ key: 'el', label: 'Hauteur du soleil (°)', min: 8, max: 70, step: 1, value: 30 }],
+      buttons: famBtns(),
+      setup(d) { d.state.fam = 'franc'; },
+      draw(g, d) {
+        const T = makeThroat(FAM[d.state.fam]), H0 = T.Rs + 0.2, el = (d.s.el * Math.PI) / 180;
+        const s = [0, Math.sin(el), -Math.cos(el)]; // (le soleil vers −z, lumière vers +z)
+        const e1 = [1, 0, 0], e2 = [0, Math.cos(el), Math.sin(el)];
+        const k = Math.min(d.w, d.h) / 22, cx = d.w / 2, cy = d.h * 0.42;
+        // ombre de la bouche (projection de la sphère sur le sol)
+        g.fillStyle = alpha(C.ink, 0.08); g.beginPath(); g.ellipse(cx, cy + (H0 / Math.tan(el)) * k, T.Rs * k, (T.Rs / Math.sin(el)) * k, 0, 0, TAU); g.fill();
+        const N = 3000;
+        for (let i = 0; i < N; i++) {
+          const a = Math.sqrt((i + 0.5) / N), t = i * 2.39996;
+          const u = a * Math.cos(t) * T.Rs * 0.999, v = a * Math.sin(t) * T.Rs * 0.999;
+          const o = [s[0] * (T.Rs + 1) + e1[0] * u + e2[0] * v, s[1] * (T.Rs + 1) + e1[1] * u + e2[1] * v, s[2] * (T.Rs + 1) + e1[2] * u + e2[2] * v];
+          const E = enterRay(T, null, o, [-s[0], -s[1], -s[2]], 1);
+          if (!E) continue;
+          const dir = E.side > 0 ? E.dir : mirror(E.dir), pos = E.side > 0 ? E.pos : mirror(E.pos);
+          if (dir[1] > -0.02) continue;
+          const tt = (-H0 - pos[1]) / dir[1];
+          const x = pos[0] + dir[0] * tt, z = pos[2] + dir[2] * tt;
+          g.fillStyle = E.side < 0 ? alpha(C.c1, 0.5) : alpha(C.ink, 0.35);
+          g.fillRect(cx + x * k, cy + z * k, 1.6, 1.6);
+        }
+        label(g, 'soleil', cx, 14, { align: 'center', size: 11 });
+        d.status(`${FAMILIES[d.state.fam].label} · le sol à ${fr(H0)} m sous le centre`);
+      },
+    });
+
+    // ── 08 · Werner ──
+    demo('#fig-werner', {
+      title: 'Dunes de Werner', aspect: 1.6,
+      controls: [{ key: 'sand', label: 'Sable (plaques par cellule)', min: 1.5, max: 7, step: 0.1, value: 4.5, fmt: (v) => fr(v, 1), onChange: (d) => { d.state.D = null; } }],
+      buttons: [{ label: 'Lancer', onClick: (d) => { d.state.D = werner({ seed: 'demo' + Math.random(), N: 96, sand: d.s.sand, iters: 260 }); } }],
+      setup(d) { d.state.D = werner({ seed: 'demo', N: 96, sand: d.s.sand, iters: 260 }); },
+      draw(g, d) {
+        const D = d.state.D; if (!D) { label(g, 'Lancer pour calculer', 20, 30); return; }
+        const n = D.N, img = g.createImageData(n, n);
+        for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+          const hx = D.h[y * n + ((x + 1) % n)] - D.h[y * n + ((x - 1 + n) % n)], hy = D.h[((y + 1) % n) * n + x] - D.h[((y - 1 + n) % n) * n + x];
+          const l = Math.max(0, (-hx * 0.8 - hy * 0.2 + 0.9) / Math.hypot(hx, hy, 2) / 0.72);
+          const v = 40 + 200 * Math.min(1, l);
+          const i = (y * n + x) * 4; img.data[i] = v; img.data[i + 1] = v * 0.94; img.data[i + 2] = v * 0.84; img.data[i + 3] = 255;
+        }
+        const off = new OffscreenCanvas(n, n); off.getContext('2d').putImageData(img, 0, 0);
+        const s = Math.min(d.w, d.h); g.imageSmoothingEnabled = true; g.drawImage(off, (d.w - s) / 2, 0, s, s);
+        d.status('vent → ; face d\'avalanche à droite des crêtes');
+      },
+    });
+  </script>
+</body>
+</html>
