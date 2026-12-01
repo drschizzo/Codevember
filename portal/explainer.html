@@ -136,7 +136,7 @@
 
   <script type="module">
     import { demo, C, TAU, lerp, label, alpha } from '../home/explainer.js';
-    import { makeThroat, sweep, buildTables, lookup, tableB, FAMILIES, enterRay, mirror } from './src/gen/wormhole.js';
+    import { makeThroat, traceRay, tableB, FAMILIES, enterRay, mirror } from './src/gen/wormhole.js';
     import { buildPath } from './src/gen/path.js';
     import { werner } from './src/gen/dunes.js';
 
@@ -234,9 +234,13 @@
       draw(g, d) {
         const T = makeThroat(FAM[d.state.fam]);
         if (!d.state.cache) {
-          const N = 400, rc = T.Rs, A = [], B = [];
-          for (let j = 0; j < N; j++) { const b = (j / (N - 1)) * rc * 0.9999; A.push([b, Math.min(30, sweep(T, T.ls, b, true).dphi)]); }
-          for (const ch of [0, 1]) for (let j = 0; j < N; j++) { const c = j / (N - 1); const b = tableB(T, rc, ch, j, N); B.push([ch, c, Math.min(30, sweep(T, T.ls, b, true).dphi)]); }
+          // (comme au chargement de la scène : l'équation du rayon, dont le coût
+          // suit le nombre de tours, et une colonne saturée n'est plus calculée ;
+          // la quadrature, près du cercle critique, prendrait plus d'une minute)
+          const N = 400, rc = T.Rs, A = [], B = [], CAP = 30;
+          const dp = (b) => { const q = traceRay(T, T.ls, b, true, { tol: 1e-8, maxSteps: 6000 }); return Number.isFinite(q.dphi) ? Math.min(CAP, q.dphi) : CAP; };
+          for (let j = 0; j < N; j++) { const b = (j / (N - 1)) * rc * 0.9999; A.push([b, dp(b)]); }
+          for (const ch of [0, 1]) { let sat = false; for (let j = 0; j < N; j++) { const c = j / (N - 1); const v = sat ? CAP : dp(tableB(T, rc, ch, j, N)); sat = v >= CAP; B.push([ch, c, v]); } }
           d.state.cache = { A, B };
         }
         const { A, B } = d.state.cache, h2 = d.h / 2;
