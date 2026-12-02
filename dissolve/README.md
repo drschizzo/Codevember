@@ -1,22 +1,22 @@
 # Dissolve
 
-*cette page, sous l'eau.* Le jour 30 n'a pas de scène à lui : c'est la page d'accueil qui se dissout. On appuie sur la carte du jour 30, puis on verse de l'eau sur la page en gardant le doigt ou le bouton enfoncé. Les gouttes grossissent le texte qu'elles recouvrent, se rejoignent et suivent le doigt. Sous l'eau, les lettres se décollent, se tordent en filets puis se défont en fumée ; les vignettes se défont en marbrures de couleur. Quand on lâche, l'eau sèche, chaque nuage d'encre revient à l'endroit d'où il est parti et la page se reforme, puis elle redevient une page ordinaire.
+*cette page, dans l'eau.* Le jour 30 n'a pas de scène à lui : c'est la page d'accueil qui se dissout. On appuie sur la carte du jour 30, puis on promène le doigt ou la souris, bouton enfoncé, sur la page. La page devient la paroi du fond d'un bassin : sous le doigt, l'encre des lettres et des vignettes se décolle et tombe dans l'eau. Elle est plus lourde que l'eau, alors elle coule en panaches, s'enroule en champignons et en volutes, arrache au passage les lettres qu'elle frôle et s'amasse au fond. Quand on lâche, l'eau s'évapore : la fumée s'amincit et les lettres recristallisent sur place, le long de leurs traits, depuis les fragments restés sur la page ; la page se recompose, puis redevient une page ordinaire.
 
-![Une goutte sur le haut de la page d'accueil : les lignes du paragraphe tordues en filets et défaites en fumée, la fin du titre dissoute](docs/capture.jpg)
+![Le titre, le paragraphe et les liens dissous : l'encre claire et l'or des pastilles tombent en voiles devant la page trouée](docs/capture.jpg)
 
-La page reste une vraie page pendant tout ce temps : les liens, le survol des cartes, le défilement et l'accessibilité continuent de fonctionner. Elle est peinte dans un canvas grâce à HTML-in-Canvas, puis vue à travers une simulation de gouttes en WebGPU. Les défis techniques sont dans [explainer.html](explainer.html).
+La page reste une vraie page pendant tout ce temps : les liens, le survol des cartes, le défilement et l'accessibilité continuent de fonctionner. Elle est peinte dans un canvas grâce à HTML-in-Canvas, puis vue à travers une simulation de fluide en WebGPU. Les défis techniques sont dans [explainer.html](explainer.html).
 
 ## Utilisation
 
 | Geste | Effet |
 | --- | --- |
-| appui sur la carte du jour 30 | la page passe dans le canvas, une première goutte tombe sur la carte |
-| appui prolongé, glisser | verse de l'eau ; le débit augmente tant qu'on tient |
-| molette, barre de défilement | la page défile, l'eau reste collée à la page (elle survit hors de l'écran sur une hauteur et demie de fenêtre) |
-| curseur « Goutte » (panneau en bas à droite) | largeur du bec, de 0,5 à 3 fois la largeur de départ ; le débit suit la surface ; le réglage est gardé par le navigateur |
-| « Quitter » ou Échap | l'eau sèche et la page se reforme en accéléré, puis redevient une page ordinaire |
+| appui sur la carte du jour 30 | la page passe dans le canvas ; l'encre de la carte se décolle aussitôt |
+| appui prolongé, glisser | l'encre se décolle sous le doigt, sur un rayon qui grandit tant qu'on tient ; le doigt entraîne l'eau dans sa direction, à sa vitesse : un geste rapide étire la fumée en sillage plus qu'il ne dissout |
+| molette, barre de défilement | l'eau et la fumée défilent avec la page (elles survivent trois quarts d'écran au-dessus et au-dessous) |
+| curseur « Largeur » (panneau en bas à droite) | rayon du doigt, de 0,5 à 3 fois la largeur de départ ; le réglage est gardé par le navigateur |
+| « Quitter » ou Échap | l'évaporation commence tout de suite, trois fois plus vite, puis la page redevient une page ordinaire |
 
-Sans contact pendant 2,5 s, la page sèche d'elle-même. Quand il ne reste ni eau ni encre déplacée et qu'aucun geste n'a eu lieu depuis 3 s, le contenu revient dans la page ordinaire, au même défilement.
+Sans contact pendant 2,2 s, l'eau s'évapore d'elle-même, en trois secondes environ ; un contact l'interrompt. Quand tout est rentré et qu'aucun geste n'a eu lieu depuis 3 s, le contenu revient dans la page ordinaire, au même défilement.
 
 ## Navigateurs
 
@@ -27,7 +27,7 @@ Il faut HTML-in-Canvas (`<canvas content="drawable">`, `GPUQueue.drawElementImag
 | Fichier | Rôle |
 | --- | --- |
 | `dissolve.js` | la bascule de la page dans le canvas, la session (gestes, défilement, retour), le pilotage des passes GPU |
-| `sim.wgsl.js` | la simulation (forme des gouttes, ligne de contact, écoulement, encre, caustique) et le rendu, en WGSL |
+| `ink.wgsl.js` | la simulation (arrachement de l'encre, teinture, eau, recristallisation) et le rendu, en WGSL |
 | `explainer.html` | les défis techniques |
 
 Le module n'est chargé par `index.html` que si le navigateur a l'API ; le GPU est préparé pendant un moment d'inactivité, pour que le premier appui soit immédiat.

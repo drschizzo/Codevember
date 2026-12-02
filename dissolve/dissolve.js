@@ -4,27 +4,32 @@
 // <canvas content="drawable"> qui couvre l'écran. Le navigateur continue de
 // le mettre en page (survols, défilement, accessibilité), mais c'est ce module
 // qui le peint : la page est copiée dans une texture WebGPU à chaque
-// changement, puis vue à travers l'eau qu'on y verse. Au repos, le rendu est
-// une recopie pixel pour pixel : la bascule ne se voit pas, dans un sens ni
-// dans l'autre. Quand tout est sec et reformé, le contenu revient dans la page.
-import { SIM, RENDER, MIP, OFF, NF, NA, NSTATS, FIELDS, AOFF } from './sim.wgsl.js';
+// changement, et devient la paroi du fond d'un bassin. Sous le doigt, l'encre
+// des lettres se décolle et tombe dans l'eau ; quand on lâche, elle remonte à
+// sa place. Au repos, le rendu est une recopie pixel pour pixel : la bascule
+// ne se voit pas, dans un sens ni dans l'autre.
+import { SIM, ARGS, RENDER, MIP, PSTRIDE, NSTATS, NFF, UBYTES } from './ink.wgsl.js';
 
 export const supported = typeof HTMLCanvasElement !== 'undefined' && 'requestPaint' in HTMLCanvasElement.prototype
   && typeof GPUQueue !== 'undefined' && 'drawElementImageToTexture' in GPUQueue.prototype && !!navigator.gpu;
 
 const mobile = matchMedia('(pointer: coarse)').matches;
-// réglages (cellule en px CSS ; longueurs de la simulation en cellules)
+// réglages (longueurs en px CSS, temps en s)
 const CFG = {
-  cell: mobile ? 3 : 2,
-  phiIters: mobile ? 14 : 22, psiIters: mobile ? 10 : 16, labIters: 10, omega: 1.7,
-  capLen: mobile ? 22 : 30,          // longueur capillaire : au-delà, les flaques s'aplatissent
-  tanA: 0.95, tanR: 0.22,            // angles d'avancée et de reculée (pente en cellule/cellule)
-  pourR: mobile ? 3.2 : 4.5, pourQ: mobile ? 2500 : 6000,
-  width: 1,                          // largeur de la goutte (panneau) : facteur sur le bec, 0,5 à 3
-  evap: 0.10, evapDry: 0.9,
-  dissolve: 0.5, reform: 1.0, swirl: 6, smear: 1.0,
-  margin: mobile ? 1.0 : 1.5,          // marge de la grille hors de l'écran, en hauteurs d'écran
-  lens: 1.6, caus: 2.2, hscale: 2.4,
+  fc: mobile ? 6 : 4,                // pas de la grille de l'eau
+  dc: mobile ? 3 : 2,                // pas de la teinture
+  cap: mobile ? 1 << 19 : 1 << 21,   // pixels partis au plus
+  pIters: mobile ? 24 : 36, omega: 1.8,
+  brushR: mobile ? 34 : 42,          // rayon du doigt
+  width: 1,                          // facteur du panneau, 0,5 à 3
+  liftRate: 14, cascade: 1.2,         // arrachement sous le doigt, par l'eau chargée d'encre
+  grav: 1700, vort: 0.5, visc: 140, drag: 2,
+  finR: mobile ? 26 : 30,            // le doigt : rayon de l'eau qu'il entraîne
+  absorb: 1.6, scatter: 1.0, light: 0.06, schlieren: 260, shadow: 2.2,
+  marginY: mobile ? 0.5 : 0.75,      // l'eau déborde de l'écran (en hauteurs d'écran), au-dessus et au-dessous
+  reformAfter: 2.2,                  // secondes sans contact avant l'évaporation
+  growth: 1.3, nucl: 0.03,            // cristallisation : par voisin encré présent, germes (par seconde)
+  evapMax: 6,                        // au-delà (s d'évaporation), ce qui reste revient d'un coup
 };
 
 let G = null;          // GPU, préparé une fois
@@ -45,8 +50,15 @@ export function prepare() {
       { binding: 0, visibility: C, buffer: { type: 'uniform' } },
       { binding: 1, visibility: C, buffer: { type: 'storage' } },
       { binding: 2, visibility: C, buffer: { type: 'storage' } },
-      { binding: 3, visibility: C, texture: { sampleType: 'float' } },
-      { binding: 4, visibility: C, sampler: { type: 'filtering' } },
+      { binding: 3, visibility: C, buffer: { type: 'storage' } },
+      { binding: 4, visibility: C, texture: { sampleType: 'float' } },
+      { binding: 5, visibility: C, sampler: { type: 'filtering' } },
+      { binding: 7, visibility: C, buffer: { type: 'storage' } },
+    ] });
+    const argsLayout = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 2, visibility: C, buffer: { type: 'storage' } },
+      { binding: 6, visibility: C, buffer: { type: 'storage' } },
     ] });
     const renLayout = device.createBindGroupLayout({ entries: [
       { binding: 0, visibility: Fr, buffer: { type: 'uniform' } },
@@ -54,14 +66,22 @@ export function prepare() {
       { binding: 2, visibility: Fr, buffer: { type: 'read-only-storage' } },
       { binding: 3, visibility: Fr, texture: { sampleType: 'float' } },
       { binding: 4, visibility: Fr, sampler: { type: 'filtering' } },
+      { binding: 7, visibility: Fr, buffer: { type: 'read-only-storage' } },
     ] });
     const simMod = device.createShaderModule({ code: SIM });
+    const argsMod = device.createShaderModule({ code: ARGS });
     const renMod = device.createShaderModule({ code: RENDER });
     const mipMod = device.createShaderModule({ code: MIP });
+    for (const [n, m] of [['sim', simMod], ['args', argsMod], ['render', renMod]]) {
+      const info = await m.getCompilationInfo?.();
+      const errs = info?.messages?.filter((x) => x.type === 'error');
+      if (errs?.length) console.error('dissolve', n, errs.map((x) => `${x.lineNum}: ${x.message}`).join('\n'));
+    }
     const simPL = device.createPipelineLayout({ bindGroupLayouts: [simLayout] });
     const k = {};
-    await Promise.all(['clearRows', 'pour', 'contact', 'labInit', 'labProp', 'phiRed', 'phiBlack', 'phiRed1', 'phiBlack1', 'sums', 'height', 'psiRed', 'psiBlack', 'psiRed1', 'psiBlack1', 'ink', 'caustic']
+    await Promise.all(['lift', 'records', 'regrow', 'dye', 'rhoConv', 'lightCol', 'advect', 'curl', 'confine', 'divergence', 'pRed', 'pBlack', 'project']
       .map(async (e) => { k[e] = await device.createComputePipelineAsync({ layout: simPL, compute: { module: simMod, entryPoint: e } }); }));
+    k.args = await device.createComputePipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [argsLayout] }), compute: { module: argsMod, entryPoint: 'args' } });
     const render = await device.createRenderPipelineAsync({
       layout: device.createPipelineLayout({ bindGroupLayouts: [renLayout] }),
       vertex: { module: renMod, entryPoint: 'vs' }, fragment: { module: renMod, entryPoint: 'fs', targets: [{ format }] },
@@ -70,10 +90,7 @@ export function prepare() {
       layout: 'auto', vertex: { module: mipMod, entryPoint: 'vs' }, fragment: { module: mipMod, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }] },
     });
     const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
-    const info = await simMod.getCompilationInfo?.();
-    const errs = info?.messages?.filter((m) => m.type === 'error');
-    if (errs?.length) console.error('dissolve', errs.map((m) => `${m.lineNum}: ${m.message}`).join('\n'));
-    G = { device, format, simLayout, renLayout, k, render, mip, sampler };
+    G = { device, format, simLayout, argsLayout, renLayout, k, render, mip, sampler };
     return G;
   })());
 }
@@ -114,36 +131,46 @@ function swapOut() {
 
 // ── la session ──────────────────────────────────────────────────────────────
 
+const BG = (() => { const l = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4); return [5, 5, 6].map((v) => l(v / 255)); })();
+
 function alloc() {
   const { device } = G;
   const cssW = S.canvas.clientWidth, cssH = S.canvas.clientHeight;
   const dpr = devicePixelRatio;
   const pw = Math.round(cssW * dpr), ph = Math.round(cssH * dpr);
   S.canvas.width = pw; S.canvas.height = ph;
-  // la grille déborde de l'écran d'une marge au-dessus et au-dessous : l'eau
-  // qui sort en défilant continue de vivre, et revient quand on y retourne
-  const rows = Math.ceil(cssH / CFG.cell), margin = Math.ceil(rows * CFG.margin);
-  const W = Math.ceil(cssW / CFG.cell) + 1, H = rows + 2 + 2 * margin, N = W * H;
-  for (const b of [S.F, S.A, S.U, S.stats]) b?.destroy();
+  for (const b of [S.F, S.D, S.A, S.PB, S.U, S.IND, S.stats]) b?.destroy();
   S.page?.destroy();
-  const levels = Math.min(5, Math.floor(Math.log2(Math.min(pw, ph))) + 1);
+  // l'écran au pixel CSS, l'eau au pas fc, la page entière au pixel CSS (un bit)
+  const SW = Math.ceil(cssW), SH = Math.ceil(cssH);
+  // l'eau est collée à la page et déborde de l'écran : ce qui sort en défilant
+  // continue de vivre, et revient quand on y retourne
+  const mY = Math.ceil(cssH * CFG.marginY / 12) * 12;
+  const FW = Math.ceil(cssW / CFG.fc), FH = Math.ceil((cssH + 2 * mY) / CFG.fc);
+  const DW = Math.ceil(cssW / CFG.dc), DH = Math.ceil((cssH + 2 * mY) / CFG.dc);
+  const LWW = Math.ceil(SW / 32), LH = Math.min(Math.ceil(S.holder.scrollHeight) + SH, 1 << 16);
+  const oINJ = 0, oLIFT = oINJ + 4 * DW * DH, oST = oLIFT + LWW * LH;
+  const levels = Math.min(3, Math.floor(Math.log2(Math.min(pw, ph))) + 1);
   S.page = device.createTexture({ size: [pw, ph], format: 'rgba8unorm', mipLevelCount: levels,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
-  S.F = device.createBuffer({ size: NF * N * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-  S.A = device.createBuffer({ size: (NA * N + NSTATS) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-  S.U = device.createBuffer({ size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+  S.F = device.createBuffer({ size: NFF * FW * FH * 4, usage: ST });
+  S.D = device.createBuffer({ size: 8 * DW * DH * 4, usage: ST });
+  S.A = device.createBuffer({ size: (oST + NSTATS) * 4, usage: ST });
+  S.PB = device.createBuffer({ size: CFG.cap * PSTRIDE, usage: ST });
+  S.U = device.createBuffer({ size: UBYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  S.IND = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT });
   S.stats = device.createBuffer({ size: NSTATS * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-  // les étiquettes partent « vides »
-  device.queue.writeBuffer(S.A, AOFF.LAB * N * 4, new Uint32Array(N).fill(0xffffffff));
-  // la caustique au repos vaut exactement 1 (1024 en virgule fixe)
-  Object.assign(S, { W, H, N, pw, ph, dpr, cssW, cssH, levels, ring: 0, ping: 0, margin, origin: Math.floor(S.holder.scrollTop / CFG.cell) - margin, alive: true, quietFrames: 0, pageReady: false });
+  Object.assign(S, { mY, lastScroll: S.holder.scrollTop, SW, SH, FW, FH, DW, DH, LWW, LH, oINJ, oLIFT, oST, evapT: 0, pw, ph, dpr, cssW, cssH, levels, ping: 0, alive: false, quietFrames: 0, pageReady: false, count: 0, live: 0 });
   const view = S.page.createView();
   S.simBG = device.createBindGroup({ layout: G.simLayout, entries: [
     { binding: 0, resource: { buffer: S.U } }, { binding: 1, resource: { buffer: S.F } }, { binding: 2, resource: { buffer: S.A } },
-    { binding: 3, resource: view }, { binding: 4, resource: G.sampler }] });
+    { binding: 3, resource: { buffer: S.PB } }, { binding: 4, resource: view }, { binding: 5, resource: G.sampler }, { binding: 7, resource: { buffer: S.D } }] });
+  S.argsBG = device.createBindGroup({ layout: G.argsLayout, entries: [
+    { binding: 0, resource: { buffer: S.U } }, { binding: 2, resource: { buffer: S.A } }, { binding: 6, resource: { buffer: S.IND } }] });
   S.renBG = device.createBindGroup({ layout: G.renLayout, entries: [
     { binding: 0, resource: { buffer: S.U } }, { binding: 1, resource: { buffer: S.F } }, { binding: 2, resource: { buffer: S.A } },
-    { binding: 3, resource: view }, { binding: 4, resource: G.sampler }] });
+    { binding: 3, resource: view }, { binding: 4, resource: G.sampler }, { binding: 7, resource: { buffer: S.D } }] });
   S.mipBG = [];
   for (let l = 1; l < levels; l++) {
     S.mipBG.push({
@@ -152,23 +179,25 @@ function alloc() {
       view: S.page.createView({ baseMipLevel: l, mipLevelCount: 1 }),
     });
   }
-  // première image de la caustique : l'identité, sans attendre une passe
-  S.needCausInit = true;
 }
 
-const U32 = new ArrayBuffer(176), dv = new DataView(U32);
+const U32 = new ArrayBuffer(UBYTES), dv = new DataView(U32);
 function uniforms(o) {
   const u = (i, v) => dv.setUint32(i * 4, v, true), f = (i, v) => dv.setFloat32(i * 4, v, true);
-  u(0, S.W); u(1, S.H); u(2, S.ring); u(3, o.rping);
-  f(4, o.dt); f(5, o.time); f(6, CFG.cell); f(7, S.dpr);
-  f(8, o.p0[0]); f(9, o.p0[1]); f(10, o.p1[0]); f(11, o.p1[1]);
-  f(12, CFG.pourR * CFG.width); f(13, o.pourQ); f(14, o.pouring ? 1 : 0); f(15, o.evap);
-  f(16, CFG.tanA); f(17, CFG.tanR); f(18, 1 / (CFG.capLen * CFG.capLen)); f(19, CFG.omega);
-  f(20, o.frac); f(21, S.origin); u(22, o.clear0); u(23, o.clearN);
-  u(24, S.ping); u(25, o.resetLab ? 1 : 0); f(26, CFG.dissolve); f(27, CFG.reform * (S.quitting ? 3 : 1));
-  f(28, CFG.swirl); f(29, CFG.lens); f(30, CFG.caus); f(31, CFG.hscale);
-  f(32, S.pw); f(33, S.ph); f(34, Math.min(Math.log2(CFG.cell * S.dpr), S.levels - 1)); f(35, o.drying);
-  f(36, S.margin); f(37, CFG.smear); f(38, (mobile ? 7 : 10) * CFG.width); f(39, 0);
+  u(0, S.SW); u(1, S.SH); u(2, S.FW); u(3, S.FH);
+  u(4, S.LWW); u(5, S.LH); u(6, CFG.cap); u(7, S.oINJ);
+  u(8, S.oLIFT); u(9, S.oST); u(10, S.frameNo); u(11, S.ping);
+  f(12, o.dt); f(13, S.time); f(14, CFG.fc); f(15, S.dpr);
+  f(16, S.holder.scrollTop); f(17, S.pw); f(18, S.ph); f(19, Math.min(Math.log2(S.dpr), S.levels - 1));
+  f(20, o.p0[0]); f(21, o.p0[1]); f(22, o.p1[0]); f(23, o.p1[1]);
+  f(24, CFG.brushR * CFG.width * (1 + Math.min(o.held, 4) * 0.35)); f(25, o.down ? 1 : 0); f(26, 0); f(27, CFG.grav);
+  f(28, CFG.vort); f(29, CFG.cascade); f(30, CFG.liftRate); f(31, CFG.finR * Math.sqrt(CFG.width));
+  f(32, BG[0]); f(33, BG[1]); f(34, BG[2]); f(35, CFG.absorb);
+  f(36, CFG.scatter); f(37, CFG.light); f(38, CFG.schlieren); f(39, CFG.shadow);
+  f(40, CFG.omega); f(41, o.held); f(42, S.quitting ? 1 : 0); f(43, 0);
+  u(44, S.DW); u(45, S.DH); f(46, CFG.dc); u(47, o.sim ? 1 - S.ping : S.ping);
+  f(48, CFG.visc); f(49, 0); f(50, S.mY); f(51, o.sd);
+  f(52, o.evap); f(53, o.force ? 1 : 0); f(54, CFG.growth * (1 + 0.5 * o.evap)); f(55, CFG.nucl * (1 + o.evap ** 3)); f(56, o.thin); f(57, S.pv[0]); f(58, S.pv[1]); f(59, CFG.drag);
   G.device.queue.writeBuffer(S.U, 0, U32);
 }
 
@@ -191,100 +220,115 @@ function frame(ev) {
   if (changed) { snapshot(enc); S.pageReady = true; }
   try { S.canvas.updateElementGeometry(S.holder, {}); } catch {}
 
-  // le défilement : l'eau reste collée à la page (anneau de lignes)
-  const st = S.holder.scrollTop / CFG.cell;
-  const origin = Math.floor(st) - S.margin, frac = st - Math.floor(st);
-  let clear0 = 0, clearN = 0;
-  const dRow = origin - S.origin;
-  if (dRow !== 0) {
-    if (Math.abs(dRow) >= S.H) { clear0 = 0; clearN = S.H; }
-    else if (dRow > 0) { clear0 = S.H - dRow; clearN = dRow; }
-    else { clear0 = 0; clearN = -dRow; }
-    S.ring = ((S.ring + dRow) % S.H + S.H) % S.H;
-    S.origin = origin;
-    if (S.pointer) for (const p of [S.pointer.prev]) if (p) p[1] -= dRow;
-  }
-  // le bec verseur
+  // le doigt
   const ptr = S.pointer;
-  let p0 = [0, 0], p1 = [0, 0], pourQ = 0;
+  let p0 = [0, 0], p1 = [0, 0], held = 0;
   if (ptr?.down) {
-    const c = [ptr.x / CFG.cell - 0.5, ptr.y / CFG.cell + frac + S.margin - 0.5];
+    const c = [ptr.x, ptr.y];
     p1 = c; p0 = ptr.prev ?? c; ptr.prev = c.slice();
-    const held = (now - ptr.t0) / 1000;
-    pourQ = CFG.pourQ * CFG.width * CFG.width * Math.min(1 + held * held * 0.8, 14);
+    held = (now - ptr.t0) / 1000;
     S.lastTouch = now;
-  }
-  const idle = (now - (S.lastTouch ?? now)) / 1000 + (S.quitting ? 12 : 0);
-  const drying = Math.min(Math.max((idle - 2.5) / 3, 0), 1);
-  const sim = S.alive || ptr?.down;
+  } else if (ptr) ptr.prev = null;
+  // la vitesse du doigt, lissée (constante de temps 60 ms) et bornée : l'eau
+  // suit le geste, pas le bruit d'un événement à l'autre
+  const raw = ptr?.down ? [(p1[0] - p0[0]) / dt, (p1[1] - p0[1]) / dt] : [0, 0];
+  const a = 1 - Math.exp(-dt / 0.06);
+  S.pv = (S.pv ?? [0, 0]).map((v, i) => Math.max(-1500, Math.min(1500, v + (raw[i] - v) * a)));
+  if (!ptr?.down) S.pv = [0, 0];
+
+  // l'évaporation : quelques secondes sans contact (tout de suite, et trois
+  // fois plus vite, en quittant) ; un contact l'interrompt là où elle en est
+  const idle = (now - (S.lastTouch ?? now)) / 1000;
+  if (ptr?.down) S.evapT = 0;
+  else if (S.quitting || idle > CFG.reformAfter) S.evapT += dt * (S.quitting ? 3 : 1);
+  const evap = S.evapT, force = evap > CFG.evapMax;
+  // la fumée suit la part de l'encre encore dehors : ce qui s'est redéposé
+  // sur la page n'est plus dans l'eau
+  let thin = 1;
+  if (evap > 0) {
+    S.peak = Math.max(S.peak ?? 0, S.live);
+    const rem = S.peak > 0 ? S.live / S.peak : 0;
+    // au carré : la fumée se dissipe en avance sur les lettres qui se reforment
+    thin = S.remPrev > 0 ? Math.min(Math.max((rem / S.remPrev) ** 2, 0.88), 1) : (rem > 0 ? 1 : 0.88);
+    thin *= Math.exp(-dt * 0.3);
+    S.remPrev = rem;
+    S.zeroSince = S.live === 0 ? (S.zeroSince ?? S.time) : null;
+  } else { S.peak = 0; S.remPrev = 1; S.zeroSince = null; }
+  // l'eau vit tant qu'il y a de l'encre dehors, ou qu'elle s'évapore encore
+  const sim = S.alive || !!ptr?.down || (evap > 0 && S.count > 0);
   S.frameNo++;
-  const resetLab = S.frameNo % 90 === 0;
-  uniforms({ dt, time: S.time, p0, p1, pourQ, pouring: !!ptr?.down, evap: CFG.evap + drying * CFG.evapDry * (1 + idle * 0.15) + (S.quitting ? 3 : 0),
-    frac, clear0, clearN, resetLab, drying, rping: sim ? 1 - S.ping : S.ping });
+  // le défilement depuis la dernière image simulée : l'eau le suit
+  const sd = sim ? S.holder.scrollTop - S.lastScroll : 0;
+  if (sim) S.lastScroll = S.holder.scrollTop;
+  uniforms({ dt, p0, p1, held, down: !!ptr?.down, sim, sd, evap, force, thin });
 
-  const N = S.N, wg = [Math.ceil(S.W / 16), Math.ceil(S.H / 16)];
-  const run = (pass, name, gy = wg[1]) => { pass.setPipeline(k[name]); pass.setBindGroup(0, S.simBG); pass.dispatchWorkgroups(wg[0], gy); };
-  if (S.needCausInit || clearN) {
-    const p = enc.beginComputePass();
-    if (clearN) run(p, 'clearRows', Math.ceil(clearN / 16));
-    p.end();
-  }
+  const fw = [Math.ceil(S.FW / 16), Math.ceil(S.FH / 16)];
+  const run = (p, name, gx, gy = 1) => { p.setPipeline(k[name]); p.setBindGroup(0, S.simBG); p.dispatchWorkgroups(gx, gy); };
+  const records = (p) => { p.setPipeline(k.records); p.setBindGroup(0, S.simBG); p.dispatchWorkgroupsIndirect(S.IND, 0); };
   if (sim) {
+    enc.clearBuffer(S.A, 0, S.oLIFT * 4);
+    enc.clearBuffer(S.A, (S.oST + 1) * 4, (NSTATS - 1) * 4);
     let p = enc.beginComputePass();
-    run(p, 'pour'); run(p, 'contact'); run(p, 'labInit');
-    for (let i = 0; i < CFG.labIters; i++) run(p, 'labProp');
-    for (let i = 0; i < CFG.phiIters; i++) { run(p, 'phiRed'); run(p, 'phiBlack'); }
-    for (let i = 0; i < 3; i++) { run(p, 'phiRed1'); run(p, 'phiBlack1'); }
+    run(p, 'lift', Math.ceil(S.SW / 16), Math.ceil(S.SH / 16));
+    if (evap > 0) run(p, 'regrow', Math.ceil(S.SW / 16), Math.ceil(S.SH / 16));
+    p.setPipeline(k.args); p.setBindGroup(0, S.argsBG); p.dispatchWorkgroups(1);
     p.end();
-    enc.clearBuffer(S.A, AOFF.SUMV * N * 4, 2 * N * 4);
-    enc.clearBuffer(S.A, AOFF.CAUS * N * 4, N * 4 + NSTATS * 4);
     p = enc.beginComputePass();
-    run(p, 'sums'); run(p, 'height');
-    for (let i = 0; i < CFG.psiIters; i++) { run(p, 'psiRed'); run(p, 'psiBlack'); }
-    for (let i = 0; i < 3; i++) { run(p, 'psiRed1'); run(p, 'psiBlack1'); }
-    run(p, 'ink'); run(p, 'caustic');
+    records(p);
+    run(p, 'dye', Math.ceil(S.DW / 16), Math.ceil(S.DH / 16));
+    run(p, 'rhoConv', ...fw);
+    run(p, 'lightCol', Math.ceil(S.FW / 64));
+    run(p, 'advect', ...fw);
+    run(p, 'curl', ...fw); run(p, 'confine', ...fw);
+    run(p, 'divergence', ...fw);
+    for (let i = 0; i < CFG.pIters; i++) { run(p, 'pRed', ...fw); run(p, 'pBlack', ...fw); }
+    run(p, 'project', ...fw);
     p.end();
-    S.ping = 1 - S.ping;
-    S.needCausInit = false;
-    if (!S.reading) {
-      enc.copyBufferToBuffer(S.A, NA * N * 4, S.stats, 0, NSTATS * 4);
-      S.reading = true;
-    }
-  } else if (S.needCausInit) {
-    enc.clearBuffer(S.A, AOFF.CAUS * N * 4, N * 4);
-    const p = enc.beginComputePass(); run(p, 'caustic'); p.end();
-    S.needCausInit = false;
   }
-
+  if (sim && !S.reading) { enc.copyBufferToBuffer(S.A, S.oST * 4, S.stats, 0, NSTATS * 4); S.reading = S.frameNo; }
   const pass = enc.beginRenderPass({ colorAttachments: [{ view: S.ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
   pass.setPipeline(G.render); pass.setBindGroup(0, S.renBG); pass.draw(3); pass.end();
   device.queue.submit([enc.finish()]);
+  if (sim) S.ping = 1 - S.ping;   // la vitesse calculée devient la courante
 
-  if (S.reading === true) {
+  if (typeof S.reading === 'number') {
+    const asked = S.reading;
     S.reading = 'pending';
     S.stats.mapAsync(GPUMapMode.READ).then(() => {
       const a = new Uint32Array(S.stats.getMappedRange().slice(0));
       S.stats.unmap(); S.reading = false;
-      S.wet = a[0]; S.residue = a[1];
-      const quiet = a[0] === 0 && a[1] === 0;
+      S.count = a[0]; S.live = a[1];
+      const quiet = a[1] === 0;
+      // évaporée : tout est revenu ; ce qui reste de l'eau (presque rien) s'efface
+      if (quiet && S.zeroSince != null && S.time - S.zeroSince > 0.7 && asked > (S.evapFrame ?? Infinity)) dry();
       S.quietFrames = quiet ? S.quietFrames + 1 : 0;
       S.alive = !quiet || S.quietFrames < 3;
     }).catch(() => { S && (S.reading = false); });
   }
+  S.evapFrame = evap > 0 ? (S.evapFrame ?? S.frameNo) : null;
   S.frames++;
   if (sim || S.pointer?.down) S.canvas.requestPaint();
   else if (S.quietFrames >= 3 && !S.pointer?.down && !S.closing && !CFG.hold && (S.quitting || now - S.lastInput > 3000)) {
-    // tout est sec et reformé : la page reprend sa place
+    // tout est rentré : la page reprend sa place
     S.closing = true;
     setTimeout(() => { if (S && S.closing && !S.pointer?.down && (S.quitting || performance.now() - S.lastInput > 3000)) deactivate(); else if (S) S.closing = false; }, S.quitting ? 60 : 400);
   } else if (S.quietFrames >= 3 && !S.recheck && !CFG.hold) {
-    // sec, mais un geste récent : on revient voir quand il sera assez ancien
     S.recheck = setTimeout(() => { if (S) { S.recheck = null; S.canvas.requestPaint(); } }, Math.max(3100 - (now - S.lastInput), 100));
   }
 }
 
+function dry() {
+  const { device } = G;
+  const enc = device.createCommandEncoder();
+  enc.clearBuffer(S.D); enc.clearBuffer(S.F);
+  enc.clearBuffer(S.A, S.oST * 4, 4);       // les enregistrements des pixels partis repartent de zéro
+  device.queue.submit([enc.finish()]);
+  S.count = 0; S.evapT = 0; S.evapFrame = null; S.zeroSince = null;
+  S.canvas.requestPaint();
+}
+
 // ── le panneau ──────────────────────────────────────────────────────────────
-// Hors du canvas (il n'est ni dissous ni réfracté) : la largeur de la goutte,
+// Hors du canvas (il n'est ni dissous ni réfracté) : le rayon du doigt,
 // et la sortie.
 
 const PANEL_CSS = `
@@ -313,7 +357,7 @@ function panel() {
   try { const v = parseFloat(localStorage.getItem(KEY)); if (v >= 0.5 && v <= 3) CFG.width = v; } catch {}
   const el = document.createElement('div');
   el.className = 'dissolve-panel'; el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Dissolve');
-  el.innerHTML = `<label><span>Goutte</span><input type="range" min="0.5" max="3" step="0.05" aria-label="Largeur de la goutte"></label><button type="button">Quitter</button>`;
+  el.innerHTML = `<label><span>Largeur</span><input type="range" min="0.5" max="3" step="0.05" aria-label="Rayon du doigt"></label><button type="button">Quitter</button>`;
   const input = el.querySelector('input'), btn = el.querySelector('button');
   input.value = String(CFG.width);
   input.addEventListener('input', () => { CFG.width = +input.value; try { localStorage.setItem(KEY, input.value); } catch {} });
@@ -399,10 +443,10 @@ export function deactivate() {
   document.documentElement.classList.remove('dissolving');
   const pn = S.panel; pn.classList.remove('on'); setTimeout(() => pn.remove(), 500);
   swapOut();
-  for (const b of [S.F, S.A, S.U, S.stats]) b.destroy();
+  for (const b of [S.F, S.D, S.A, S.PB, S.U, S.IND, S.stats]) b.destroy();
   S.page.destroy();
   S = null;
 }
 
 // pour les outils (captures, mesures)
-export const debug = { get state() { return S; }, get G() { return G; }, CFG, OFF, AOFF };
+export const debug = { get state() { return S; }, get G() { return G; }, CFG };
