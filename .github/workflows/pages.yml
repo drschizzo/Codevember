@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v4
 
       # site statique : la page d'index et chaque expérience — tout dossier de
-      # premier niveau qui contient un index.html (une expérience par dossier),
+      # premier niveau qui contient un index.html (une expérience par dossier) ou un explainer.html,
       # sans les outils ni les textes Markdown (les images de docs/ et les pages
       # explainer.html des défis techniques sont publiées) ; plus l’accueil (home/,
       # vignettes et feuille de style commune des pages de documentation)
@@ -53,7 +53,9 @@ jobs:
           rm -rf _site/shared/test
           for d in */; do
             d=${d%/}
-            if [ "$d" != _site ] && [ -f "$d/index.html" ]; then
+            # (ou un explainer.html : dissolve n'a pas de page à lui, il tourne
+            # sur la page d'accueil, mais son module doit être publié)
+            if [ "$d" != _site ] && { [ -f "$d/index.html" ] || [ -f "$d/explainer.html" ]; }; then
               echo "expérience : $d"
               rsync -a --exclude tools --exclude '*.md' "$d" _site/
             fi
